@@ -28,7 +28,8 @@
     </div>
     <div class="field optional">
       <label>Password</label>
-      <input type="text" id="influxdb_password" placeholder="Leave empty if no auth">
+      <input type="password" id="influxdb_password" placeholder="Leave empty if no auth" autocomplete="new-password" onfocus="this.select()">
+      <div class="hint">A saved password is only shown as dots. Type a new one to replace it.</div>
     </div>
     <div class="field">
       <label>History to import (years)</label>

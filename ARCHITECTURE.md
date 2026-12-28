@@ -452,6 +452,11 @@ All state is persisted to `/data/` — the HA add-on persistent volume that surv
 
 The Flask dashboard runs on port 8099, proxied through HA ingress (authentication handled by HA).
 
+**Access and secrets:**
+- Under the Supervisor (`SUPERVISOR_TOKEN` is set) only its ingress proxy `172.30.32.2` may connect; everyone else gets 403. Without the token (local development) the check is off.
+- The SolaX Client Secret and the InfluxDB password never reach the browser. `/api/config` returns `********` instead, and that value sent back means "keep the stored one".
+- They are stored unencrypted in `/data/smartboiler_setup.json`, readable by the owner only. Encryption would not help, as the key would have to lie next to the file.
+
 **Routes:**
 
 | Method | Path | Description |

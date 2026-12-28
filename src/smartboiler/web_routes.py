@@ -21,7 +21,13 @@ from smartboiler.web_server import (  # noqa: E402
     _start_influx_bootstrap,
     _calendar_manager,
 )
-from smartboiler.setup_config import load_setup_config, save_setup_config, is_setup_complete
+from smartboiler.setup_config import (
+    is_setup_complete,
+    load_setup_config,
+    public_config,
+    save_setup_config,
+    stored_secret,
+)
 from smartboiler.web_setup import get_setup_template_context
 
 logger = logging.getLogger(__name__)
@@ -100,10 +106,10 @@ def api_ha_entities_full() -> Response:
 
 @app.route("/api/config", methods=["GET"])
 def api_get_config() -> Response:
-    """Return current setup configuration."""
+    """Return current setup configuration, without the stored secrets."""
     if _rate_limited():
         abort(429)
-    return jsonify(load_setup_config())
+    return jsonify(public_config(load_setup_config()))
 
 
 @app.route("/api/config", methods=["POST"])
@@ -134,7 +140,7 @@ def api_test_influxdb() -> Response:
         port = int(body.get("port", 8086))
         db = str(body.get("db", "homeassistant")).strip()
         username = str(body.get("username", "")).strip() or None
-        password = str(body.get("password", "")).strip() or None
+        password = str(stored_secret("influxdb_password", body.get("password", ""))).strip() or None
 
         if not host:
             return jsonify({"ok": False, "error": "Host is required"}), 400
@@ -188,6 +194,7 @@ def api_test_solax() -> Response:
     if _rate_limited():
         abort(429)
     body = request.get_json(silent=True) or {}
+    body["solax_client_secret"] = stored_secret("solax_client_secret", body.get("solax_client_secret", ""))
     try:
         client = from_config(body)
         if client is None:

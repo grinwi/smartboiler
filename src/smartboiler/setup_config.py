@@ -9,7 +9,10 @@ all entity/integration options.
 import json
 import logging
 import os
+from pathlib import Path
 from typing import Optional
+
+from smartboiler.state_store import atomic_write
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +20,10 @@ _DATA_DIR = os.environ.get("DATA_PATH", "/data/")
 _SETUP_PATH = os.path.join(_DATA_DIR, "smartboiler_setup.json")
 # Snapshot of the import-time value — used to detect when tests patch _DATA_DIR.
 _DATA_DIR_AT_IMPORT = _DATA_DIR
+
+# Never sent to the browser; it gets the placeholder and sends it back unchanged.
+SECRET_KEYS = ("solax_client_secret", "influxdb_password")
+SECRET_PLACEHOLDER = "********"
 
 
 def _resolve_paths() -> tuple:
@@ -396,6 +403,7 @@ def load_setup_config() -> dict:
     # 2. Web UI setup config (higher priority — overrides legacy)
     if os.path.exists(setup_path):
         try:
+            os.chmod(setup_path, 0o600)  # files from before 1.8.5 were readable by all
             with open(setup_path) as f:
                 config.update(json.load(f))
         except Exception as e:
@@ -405,13 +413,33 @@ def load_setup_config() -> dict:
     return config
 
 
+def public_config(config: dict) -> dict:
+    """Config for the browser: stored secrets become SECRET_PLACEHOLDER.
+
+    Unknown keys are left out, because an old options.json may hold secrets too.
+    """
+    public = {key: config[key] for key in DEFAULTS if key in config}
+    for key in SECRET_KEYS:
+        if public.get(key):
+            public[key] = SECRET_PLACEHOLDER
+    return public
+
+
+def stored_secret(key: str, value: str) -> str:
+    """Value sent by the browser, or the stored secret when it was left unchanged."""
+    return load_setup_config().get(key, "") if value == SECRET_PLACEHOLDER else value
+
+
 def save_setup_config(data: dict) -> None:
     """Validate and persist config to /data/smartboiler_setup.json.
 
+    A secret equal to SECRET_PLACEHOLDER keeps its stored value.
     Raises ValueError with a newline-joined list of errors if validation fails.
     """
     merged = dict(DEFAULTS)
     merged.update({k: v for k, v in data.items() if k in DEFAULTS})
+    for key in SECRET_KEYS:
+        merged[key] = stored_secret(key, merged[key])
 
     # Type coercions — applied before validation so range checks get numbers
     for int_key in ("boiler_volume", "boiler_set_tmp", "boiler_min_operation_tmp",
@@ -451,8 +479,8 @@ def save_setup_config(data: dict) -> None:
 
     data_dir, setup_path = _resolve_paths()
     os.makedirs(data_dir, exist_ok=True)
-    with open(setup_path, "w") as f:
-        json.dump(merged, f, indent=2)
+    # Readable by the owner only, as it holds secrets
+    atomic_write(Path(setup_path), json.dumps(merged, indent=2).encode())
     logger.info("Setup config saved to %s", setup_path)
 
 
