@@ -359,6 +359,14 @@ def api_temperature_estimation() -> Response:
         abort(500)
 
 
+@app.route("/api/energy")
+def api_energy() -> Response:
+    """Solar, battery, grid and home power from SolaX Cloud (see energy_flow.py)."""
+    if _rate_limited():
+        abort(429)
+    return jsonify(_get_extra("energy", {}))
+
+
 @app.route("/api/entities")
 def api_entities() -> Response:
     """Return entity list for UI-based entity selection (name + id only)."""

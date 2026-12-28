@@ -466,6 +466,7 @@ The Flask dashboard runs on port 8099, proxied through HA ingress (authenticatio
 | GET | `/settings` | Advanced settings |
 | GET | `/api/state` | JSON: current controller state (temp, plan, predictor stats) |
 | GET | `/api/ha/entities` | JSON: all HA entity IDs (used by wizard pickers) |
+| GET | `/api/energy` | JSON: SolaX Cloud power flow, battery and 24 h history (`energy_flow.py`) |
 | GET | `/api/plan` | JSON: today's 24-hour heating plan with slot details |
 | GET | `/api/histogram` | JSON: per-(weekday,hour) consumption histogram summary |
 | POST | `/api/setup/save` | Save wizard configuration |

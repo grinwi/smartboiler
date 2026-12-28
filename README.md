@@ -89,6 +89,14 @@ and Secret from developer.solaxcloud.com, inverter serial number). HA sensors, w
 priority. The inverter updates the cloud about every 5 minutes, so a local Modbus integration in HA
 reacts faster for real-time surplus heating.
 
+With SolaX Cloud configured, the dashboard has an **Energy** tab: a live diagram of what flows between
+solar, battery, grid and home, the battery charge, today's yield and 24-hour charts. Notes:
+
+- Battery and home power are calculated from the energy balance when SolaX does not send them.
+- The charts are kept in memory (one point every 5 minutes) and start empty after a restart.
+- If the tab warns that the grid direction is reversed, toggle *This sensor shows import as positive*
+  in Settings. Surplus heating uses the same setting, so a wrong direction affects heating too.
+
 ### How much would it save?
 
 `python -m smartboiler.savings` replays your own exported history (hot water, PV, prices) through a

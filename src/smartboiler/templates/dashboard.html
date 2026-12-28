@@ -23,7 +23,7 @@
     #ts{margin-left:auto;font-size:.78rem;opacity:.75}
 
     /* Tabs */
-    .tabs{background:#1a4a8a;display:flex;padding:0 1rem}
+    .tabs{background:#1a4a8a;display:flex;padding:0 1rem;overflow-x:auto}
     .tab-btn{color:rgba(255,255,255,.65);background:none;border:none;
              border-bottom:2px solid transparent;padding:.6rem 1.1rem;
              font-size:.88rem;cursor:pointer;transition:all .15s}
@@ -142,6 +142,20 @@
     .warn-list{display:grid;gap:.45rem;margin-top:.85rem}
     .empty{font-size:.82rem;color:var(--gray);font-style:italic}
 
+    /* Energy flow diagram */
+    .flow{display:block;width:100%;max-width:520px;margin:0 auto}
+    .flow .node{fill:#f8fafc;stroke:var(--border)}
+    .flow text{text-anchor:middle;fill:#2d3748;font-size:13px}
+    .flow .val{font-size:18px;font-weight:700}
+    .flow .sub{font-size:11px;fill:var(--gray)}
+    .flow .link{stroke:var(--border);stroke-width:4;fill:none}
+    .flow .link.on{stroke-dasharray:8 8;animation:flow 1s linear infinite}
+    .flow .link.on.rev{animation-direction:reverse}
+    @keyframes flow{from{stroke-dashoffset:16}to{stroke-dashoffset:0}}
+    @media(prefers-reduced-motion:reduce){.flow .link.on{animation:none}}
+    .soc-bar{height:14px;border-radius:7px;background:var(--border);overflow:hidden;margin:.75rem 0}
+    .soc-bar div{height:100%;width:0;background:#00b894}
+
   </style>
 </head>
 <body>
@@ -153,6 +167,7 @@
 
 <div class="tabs">
   <button class="tab-btn active" onclick="showTab('overview')">Overview</button>
+  <button class="tab-btn" id="energy-tab-btn" style="display:none" onclick="showTab('energy')">Energy</button>
   <button class="tab-btn" onclick="showTab('estimator')">Estimator</button>
   <button class="tab-btn" onclick="showTab('history')">History</button>
   <button class="tab-btn" onclick="showTab('predictor')">Predictor</button>
@@ -208,6 +223,60 @@
     <div id="sys-info"></div>
   </div>
 
+</main>
+</div>
+
+<!-- ── ENERGY TAB (shown when SolaX Cloud is configured) ────────────── -->
+<div id="tab-energy" class="tab-pane">
+<main>
+  <div class="card full" id="energy-msg" role="status" style="display:none"></div>
+
+  <div class="card span2">
+    <h2>Energy Flow Now</h2>
+    <!-- Links are drawn from the outer node to the centre; .rev = flows outwards -->
+    <svg class="flow" viewBox="0 0 520 300" role="img" aria-label="Energy flow between solar, battery, grid and home">
+      <path class="link" id="link-pv"      d="M130 70 L260 150"/>
+      <path class="link" id="link-battery" d="M130 230 L260 150"/>
+      <path class="link" id="link-grid"    d="M390 70 L260 150"/>
+      <path class="link" id="link-home"    d="M390 230 L260 150"/>
+      <circle class="node" cx="260" cy="150" r="30"/><text x="260" y="154" class="sub">Inverter</text>
+      <rect class="node" x="5" y="25" width="150" height="90" rx="12"/>
+      <text x="80" y="50">☀️ Solar</text><text x="80" y="76" class="val" id="flow-pv">—</text><text x="80" y="98" class="sub" id="flow-pv-sub"></text>
+      <rect class="node" x="5" y="185" width="150" height="90" rx="12"/>
+      <text x="80" y="210">🔋 Battery</text><text x="80" y="236" class="val" id="flow-battery">—</text><text x="80" y="258" class="sub" id="flow-battery-sub"></text>
+      <rect class="node" x="365" y="25" width="150" height="90" rx="12"/>
+      <text x="440" y="50">⚡ Grid</text><text x="440" y="76" class="val" id="flow-grid">—</text><text x="440" y="98" class="sub" id="flow-grid-sub"></text>
+      <rect class="node" x="365" y="185" width="150" height="90" rx="12"/>
+      <text x="440" y="210">🏠 Home</text><text x="440" y="236" class="val" id="flow-home">—</text><text x="440" y="258" class="sub" id="flow-home-sub"></text>
+    </svg>
+    <div class="muted">SolaX Cloud gets new values from the inverter about every 5 minutes.</div>
+  </div>
+
+  <div class="card">
+    <h2>Battery</h2>
+    <div class="big" id="energy-soc">—</div>
+    <div class="soc-bar"><div id="energy-soc-bar"></div></div>
+    <div class="row"><span>State</span><strong id="energy-bat-state">—</strong></div>
+    <div class="row"><span>Stored energy</span><strong id="energy-bat-kwh">—</strong></div>
+    <h2 style="margin-top:1.25rem">Today</h2>
+    <div class="row"><span>Solar yield</span><strong id="energy-pv-today">—</strong></div>
+    <div class="row"><span>Inverter output</span><strong id="energy-inv-today">—</strong></div>
+  </div>
+
+  <div class="card full chart-lg">
+    <h2>Power — Last 24 h (W)</h2>
+    <canvas id="energy-power-chart"></canvas>
+    <div class="muted">Battery: + charging, − discharging. Grid: + export, − import. Collected since the add-on last started.</div>
+  </div>
+  <div class="card full">
+    <h2>Battery Charge — Last 24 h (%)</h2>
+    <canvas id="energy-soc-chart"></canvas>
+  </div>
+
+  <div class="card full">
+    <details><summary class="muted">All values from SolaX</summary>
+      <div id="energy-details" class="table-wrap"></div></details>
+  </div>
 </main>
 </div>
 
@@ -368,6 +437,7 @@ function showTab(name) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
   event.target.classList.add('active');
+  if (name === 'energy')    loadEnergy();
   if (name === 'estimator') loadEstimator();
   if (name === 'history')   loadHistory();
   if (name === 'predictor') loadPredictor();
@@ -377,6 +447,7 @@ function showTab(name) {
 
 // ── Chart instances ───────────────────────────────────────────────────────
 let forecastChart = null, historyChart = null, accuracyChart = null, estimatorChart = null;
+let energyPowerChart = null, energySocChart = null;
 
 function destroyChart(ref) { if (ref) { try { ref.destroy(); } catch(e){} } return null; }
 function fmtTemp(v, digits = 1) { return v === null || v === undefined ? '—' : Number(v).toFixed(digits) + '°C'; }
@@ -474,6 +545,98 @@ async function loadOverview() {
     });
 
   } catch(e) { console.warn('loadOverview error', e); }
+}
+
+// ── Energy (SolaX Cloud) ──────────────────────────────────────────────────
+const FLOW_IDLE_W = 20;   // below this a link is drawn as "nothing flows"
+const ENERGY_COLORS = {grid_w: '#257de0', pv_w: '#f47230', battery_w: '#00b894', home_w: '#6a4ce2'};
+
+function fmtPower(w) {
+  if (w === null || w === undefined) return '—';
+  const a = Math.abs(w);
+  return a >= 1000 ? (a / 1000).toFixed(2) + ' kW' : Math.round(a) + ' W';
+}
+function fmtKwh(v) { return v === null || v === undefined ? '—' : Number(v).toFixed(1) + ' kWh'; }
+
+// inwardW > 0: energy flows from the node to the inverter, < 0: to the node.
+function setFlow(node, watts, inwardW, sub) {
+  document.getElementById('flow-' + node).textContent = fmtPower(watts);
+  document.getElementById('flow-' + node + '-sub').textContent = sub;
+  const on = watts !== null && watts !== undefined && Math.abs(watts) >= FLOW_IDLE_W;
+  const link = document.getElementById('link-' + node);
+  link.setAttribute('class', 'link' + (on ? ' on' : '') + (on && inwardW < 0 ? ' rev' : ''));
+  link.style.stroke = on ? ENERGY_COLORS[node + '_w'] : '';
+}
+function directionText(w, positive, negative) {
+  if (w === null || w === undefined) return 'no data';
+  return Math.abs(w) < FLOW_IDLE_W ? 'idle' : (w > 0 ? positive : negative);
+}
+
+function energyChart(canvasId, history, series, yOptions) {
+  return new Chart(document.getElementById(canvasId).getContext('2d'), {
+    type: 'line',
+    data: {
+      labels: history.map(p => new Date(p.ts * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})),
+      datasets: series.map(([key, label]) => ({
+        label, data: history.map(p => p[key]), borderColor: ENERGY_COLORS[key] || '#00b894',
+        backgroundColor: ENERGY_COLORS[key] || '#00b894', borderWidth: 2,
+        pointRadius: history.length < 2 ? 4 : 0, pointHoverRadius: 4,
+      })),
+    },
+    options: {
+      animation: false, maintainAspectRatio: false,
+      interaction: {mode: 'index', intersect: false},
+      plugins: {legend: {display: series.length > 1, position: 'bottom'}},
+      scales: {x: {ticks: {maxTicksLimit: 12, maxRotation: 0}, grid: {display: false}}, y: yOptions},
+    },
+  });
+}
+
+async function loadEnergy() {
+  try {
+    const d = await fetch('api/energy').then(r => r.json());
+    document.getElementById('energy-tab-btn').style.display = d.configured ? '' : 'none';
+    if (!d.configured) return;
+    const f = d.flow || {};
+    const msg = document.getElementById('energy-msg');
+    msg.textContent = d.error ? 'SolaX Cloud is not available: ' + d.error
+      : f.grid_sign_suspicious ? 'The grid direction looks reversed (home consumption would be negative). ' +
+          'In Settings, toggle "This sensor shows import as positive" at the PV surplus sensor.' : '';
+    msg.style.display = msg.textContent ? '' : 'none';
+
+    const batState = directionText(f.battery_w, 'charging', 'discharging');
+    setFlow('pv', f.pv_w, 1, directionText(f.pv_w, 'producing', 'idle'));
+    setFlow('battery', f.battery_w, -f.battery_w,
+      (f.battery_soc == null ? '' : Math.round(f.battery_soc) + ' % · ') + batState);
+    setFlow('grid', f.grid_w, -f.grid_w, directionText(f.grid_w, 'exporting', 'importing'));
+    setFlow('home', f.home_w, -1, f.home_w == null ? 'no data' : 'consuming');
+
+    document.getElementById('energy-soc').textContent = f.battery_soc == null ? '—' : Math.round(f.battery_soc) + ' %';
+    document.getElementById('energy-soc-bar').style.width = Math.max(0, Math.min(100, f.battery_soc || 0)) + '%';
+    document.getElementById('energy-bat-state').textContent = batState +
+      (f.battery_w && batState !== 'idle' ? ` ${f.battery_estimated ? '≈ ' : ''}${fmtPower(f.battery_w)}` : '');
+    document.getElementById('energy-bat-kwh').textContent = fmtKwh(f.battery_kwh);
+    document.getElementById('energy-pv-today').textContent = fmtKwh(d.today?.pv_kwh);
+    document.getElementById('energy-inv-today').textContent = fmtKwh(d.today?.inverter_kwh);
+
+    const details = document.getElementById('energy-details');
+    details.replaceChildren(...Object.entries(d.details || {}).map(([k, v]) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.append(Object.assign(document.createElement('span'), {textContent: k}),
+                 Object.assign(document.createElement('strong'), {textContent: v}));
+      return row;
+    }));
+
+    // Chart.js comes from a CDN: without internet the numbers above still work.
+    if (typeof Chart === 'undefined') return;
+    const history = d.history || [];
+    energyPowerChart = destroyChart(energyPowerChart);
+    energyPowerChart = energyChart('energy-power-chart', history,
+      [['pv_w', 'Solar'], ['battery_w', 'Battery'], ['grid_w', 'Grid'], ['home_w', 'Home']], {});
+    energySocChart = destroyChart(energySocChart);
+    energySocChart = energyChart('energy-soc-chart', history, [['battery_soc', 'Battery %']], {min: 0, max: 100});
+  } catch(e) { console.warn('loadEnergy error', e); }
 }
 
 // ── History ───────────────────────────────────────────────────────────────
@@ -842,7 +1005,11 @@ async function saveEvent() {
 
 // ── Init ──────────────────────────────────────────────────────────────────
 loadOverview();
+loadEnergy();   // also reveals the Energy tab when SolaX is configured
 setInterval(loadOverview, 60000);
+setInterval(() => {
+  if (document.getElementById('tab-energy').classList.contains('active')) loadEnergy();
+}, 60000);
 setInterval(loadCalendar, 120000);  // refresh calendar every 2 min
 setInterval(() => fetch('api/ping').catch(()=>{}), 55000);
 </script>
