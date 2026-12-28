@@ -256,11 +256,14 @@
     <h2>Battery</h2>
     <div class="big" id="energy-soc">—</div>
     <div class="soc-bar"><div id="energy-soc-bar"></div></div>
+    <div class="muted" id="energy-bat-error"></div>
     <div class="row"><span>State</span><strong id="energy-bat-state">—</strong></div>
     <div class="row"><span>Stored energy</span><strong id="energy-bat-kwh">—</strong></div>
     <h2 style="margin-top:1.25rem">Today</h2>
     <div class="row"><span>Solar yield</span><strong id="energy-pv-today">—</strong></div>
     <div class="row"><span>Inverter output</span><strong id="energy-inv-today">—</strong></div>
+    <div class="row"><span>Bought from grid</span><strong id="energy-import-today">—</strong></div>
+    <div class="row"><span>Sold to grid</span><strong id="energy-export-today">—</strong></div>
   </div>
 
   <div class="card full chart-lg">
@@ -618,6 +621,10 @@ async function loadEnergy() {
     document.getElementById('energy-bat-kwh').textContent = fmtKwh(f.battery_kwh);
     document.getElementById('energy-pv-today').textContent = fmtKwh(d.today?.pv_kwh);
     document.getElementById('energy-inv-today').textContent = fmtKwh(d.today?.inverter_kwh);
+    document.getElementById('energy-import-today').textContent = fmtKwh(d.today?.import_kwh);
+    document.getElementById('energy-export-today').textContent = fmtKwh(d.today?.export_kwh);
+    document.getElementById('energy-bat-error').textContent =
+      d.battery_error ? 'Battery charge not available: ' + d.battery_error : '';
 
     const details = document.getElementById('energy-details');
     details.replaceChildren(...Object.entries(d.details || {}).map(([k, v]) => {
