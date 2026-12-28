@@ -18,6 +18,26 @@ from smartboiler.state_store import StateStore
 logger = logging.getLogger(__name__)
 
 
+def mean_flow(points: Dict[float, float], minutes: pd.DatetimeIndex, end: float,
+              max_hold_s: float = np.inf) -> pd.Series:
+    """Time-weighted average flow (L/min) in each minute.
+
+    points: epoch seconds -> L/min. Each value lasts until the next one (the last
+    until ``end``), at most ``max_hold_s``. minutes: naive local time.
+    """
+    if not points or minutes.empty:
+        return pd.Series(0.0, index=minutes)
+    starts = np.array([m.to_pydatetime().timestamp() for m in minutes])
+    times = np.array(sorted(points))
+    flow = np.array([points[t] for t in times])
+    stops = np.minimum(np.append(times[1:], max(end, times[-1])), times + max_hold_s)
+    # Running total of litres; flat between a value's stop and the next start
+    litres = np.cumsum(flow * (stops - times) / 60.0)
+    x = np.column_stack([times, stops]).ravel()
+    y = np.column_stack([np.append(0.0, litres[:-1]), litres]).ravel()
+    return pd.Series(np.interp(starts + 60.0, x, y) - np.interp(starts, x, y), index=minutes)
+
+
 class HADataCollector:
     """Reads entity history from HA, computes hourly consumption, updates cache."""
 
@@ -205,7 +225,6 @@ class HADataCollector:
         would miss a draw or count it as a whole minute. Each state lasts until
         the next one (the last until ``end``); unavailable or invalid = no flow.
         """
-        no_flow = pd.Series(0.0, index=minutes)
         points: Dict[float, float] = {}
         for state_obj in history:
             ts = pd.to_datetime(
@@ -216,17 +235,7 @@ class HADataCollector:
                 continue
             value = pd.to_numeric(state_obj.get("state"), errors="coerce")
             points[ts.timestamp()] = float(value) if np.isfinite(value) else 0.0
-        if not points or minutes.empty:
-            return no_flow
-
-        # Naive local index → epoch seconds, matching how the states were stored.
-        edges = np.array([m.to_pydatetime().timestamp() for m in minutes])
-        edges = np.append(edges, edges[-1] + 60.0)
-        times = np.array(sorted(points))
-        flow = np.array([points[t] for t in times])
-        times = np.append(times, max(end.timestamp(), times[-1]))
-        litres = np.concatenate([[0.0], np.cumsum(flow * np.diff(times) / 60.0)])
-        return pd.Series(np.diff(np.interp(edges, times, litres)), index=minutes)
+        return mean_flow(points, minutes, end.timestamp())
 
     def _estimate_consumed_from_relay(self, relay_series: pd.Series) -> pd.Series:
         """Very rough fallback: assume each ON minute means the boiler heated.

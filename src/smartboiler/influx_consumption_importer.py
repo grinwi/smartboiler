@@ -12,28 +12,29 @@ from datetime import datetime
 
 import pandas as pd
 
-from smartboiler._influx_helpers import fmt_ts, query_series
+from smartboiler._influx_helpers import fmt_ts, query_points, query_series, to_local_naive
+from smartboiler.ha_data_collector import mean_flow
 
 logger = logging.getLogger(__name__)
 
 # Maximum gap (in 1-minute buckets) to forward-fill after a sensor outage.
 _RELAY_MAX_FFILL_MIN = 60   # relay offline > 1 h → assume unknown (→ False)
 _TEMP_MAX_FFILL_MIN  = 120  # temperature offline > 2 h → NaN
+_FLOW_MAX_HOLD_S = 300       # InfluxDB does not say when the flow sensor went offline
 _HDO_PRESENCE_FFILL_MIN = 15   # tolerate sparse auxiliary telemetry
 _HDO_MIN_GAP_MIN = 20          # shorter outages are treated as noise
 
 
 def _build_minute_index(start: datetime, end: datetime) -> pd.DatetimeIndex:
-    # Always produce a tz-naive index (UTC wall-clock) to match the tz-naive
-    # output of query_series (which strips tz via .tz_localize(None)).
-    def _naive_utc(dt) -> pd.Timestamp:
+    # Naive local time, like the output of query_series.
+    def _naive_local(dt) -> pd.Timestamp:
         ts = pd.Timestamp(dt)
         if ts.tzinfo is not None:
-            return ts.tz_convert("UTC").tz_localize(None)
-        return ts  # already tz-naive — treated as UTC
+            return to_local_naive(pd.DatetimeIndex([ts]))[0]
+        return ts
 
-    start_ts = _naive_utc(start)
-    end_ts   = _naive_utc(end)
+    start_ts = _naive_local(start)
+    end_ts   = _naive_local(end)
     start_min = start_ts.floor("1min") + pd.Timedelta(minutes=1)
     end_min   = end_ts.floor("1min")
     if end_min < start_min:
@@ -92,7 +93,7 @@ def fetch_consumption_chunk(
     Pull one time chunk from InfluxDB and return an hourly consumption DataFrame.
 
     Columns returned: consumed_kwh, relay_on, power_w
-    Index: tz-naive DatetimeIndex at 1-hour frequency.
+    Index: naive local-time DatetimeIndex at 1-hour frequency.
 
     If flow + water-temp sensors are available, consumption is computed as
     Q = flow × 4.186 × ΔT / 3600 kWh/min.
@@ -111,9 +112,12 @@ def fetch_consumption_chunk(
     relay_series = relay_series.ffill(limit=_RELAY_MAX_FFILL_MIN).fillna(False)
 
     if flow_entity and water_tmp_entity:
-        flow_series = query_series(
-            client, meas=meas_flow, entity=flow_entity,
-            field="value", agg="mean", t0=t0, t1=t1, fill="0", dtype="float",
+        # HA stores only changes, so a plain per-minute mean would count a short
+        # draw as a whole minute. Weight each value by how long it lasted.
+        points = query_points(client, meas_flow, flow_entity, "value", t0, t1)
+        flow_series = mean_flow(
+            {ts.timestamp(): v for ts, v in points.items()}, relay_series.index, end.timestamp(),
+            max_hold_s=_FLOW_MAX_HOLD_S,
         )
         temp_series = query_series(
             client, meas=meas_temp, entity=water_tmp_entity,
