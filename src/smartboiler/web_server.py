@@ -4,7 +4,8 @@
 #
 # Flask application setup for the SmartBoiler dashboard.
 # Exposed via HA ingress on port 8099.
-# Security: HA Supervisor handles auth before forwarding; we add rate limiting + input validation.
+# Security: HA Supervisor handles auth before forwarding, so only its ingress proxy may connect;
+#   we add rate limiting + input validation.
 #
 # Module layout:
 #   web_server.py    — app init, state providers, rate limiting, run_dashboard()
@@ -12,14 +13,31 @@
 #   web_templates.py — embedded HTML/CSS/JS dashboard template
 
 import logging
+import os
 import threading
 from typing import Any, Callable, Dict, Optional
 
-from flask import Flask
+from flask import Flask, abort, request
 
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__, template_folder="templates")
+
+# Fixed address of the Supervisor, the only allowed client of an ingress app:
+# https://developers.home-assistant.io/docs/apps/presentation#ingress
+INGRESS_PROXY_IP = "172.30.32.2"
+
+
+@app.before_request
+def _only_from_ingress() -> None:
+    """Refuse other containers: they would skip the Home Assistant login.
+
+    Outside Home Assistant (development) there is no Supervisor token, nor a proxy.
+    """
+    if os.getenv("SUPERVISOR_TOKEN") and request.remote_addr != INGRESS_PROXY_IP:
+        logger.warning("Refused a direct request from %s", request.remote_addr)
+        abort(403)
+
 
 # ── State providers (injected by controller before starting) ──────────────
 
@@ -146,7 +164,6 @@ def _reset_rate_limits() -> None:
 
 
 def _rate_limited() -> bool:
-    from flask import request
     ip = request.remote_addr or "unknown"
     if not _check_rate_limit(ip):
         logger.warning("Rate limit exceeded for %s", ip)

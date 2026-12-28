@@ -51,7 +51,7 @@
     .field label{display:block;font-size:.82rem;font-weight:600;color:#4a5568;margin-bottom:.35rem}
     .field .hint{font-size:.78rem;color:var(--gray);margin-top:.25rem}
     .field.optional label::after{content:" (optional)";font-weight:400;color:var(--gray)}
-    .field input[type=text],.field input[type=number],.field select{
+    .field input[type=text],.field input[type=password],.field input[type=number],.field select{
       width:100%;padding:.5rem .75rem;border:1.5px solid var(--border);
       border-radius:8px;font-size:.9rem;transition:border .15s}
     .field input:focus,.field select:focus{outline:none;border-color:var(--blue)}
@@ -483,7 +483,8 @@
       </div>
       <div class="field">
         <label for="solax_client_secret">Client Secret</label>
-        <input type="password" id="solax_client_secret" autocomplete="new-password">
+        <input type="password" id="solax_client_secret" autocomplete="new-password" onfocus="this.select()">
+        <div class="hint">A saved secret is only shown as dots. Type a new one to replace it.</div>
       </div>
       <div class="field">
         <label for="solax_inverter_sn">Inverter serial number</label>
