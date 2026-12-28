@@ -238,7 +238,14 @@ def validate_config(config: dict) -> list[str]:
 
     # ── Required ────────────────────────────────────────────────────────
     if not str(config.get("boiler_switch_entity_id", "")).strip():
-        errors.append("boiler_switch_entity_id is required")
+        # Without a relay the add-on only monitors, which needs measured consumption
+        if config.get("operation_mode") != "standard" or not (
+            config.get("boiler_water_flow_entity_id") and config.get("boiler_water_temp_entity_id")
+        ):
+            errors.append(
+                "boiler_switch_entity_id is required (monitoring without a relay needs the "
+                "standard mode with a water flow and a water temperature sensor)"
+            )
 
     # ── Enums ───────────────────────────────────────────────────────────
     if config.get("operation_mode") not in ("simple", "standard"):
@@ -450,7 +457,10 @@ def save_setup_config(data: dict) -> None:
 
 
 def is_setup_complete(config: Optional[dict] = None) -> bool:
-    """Return True if the minimum required field (boiler switch) is configured."""
+    """Return True if a boiler switch, or a flow sensor for monitoring only, is configured."""
     if config is None:
         config = load_setup_config()
-    return bool(config.get("boiler_switch_entity_id", "").strip())
+    return any(
+        str(config.get(key) or "").strip()
+        for key in ("boiler_switch_entity_id", "boiler_water_flow_entity_id")
+    )

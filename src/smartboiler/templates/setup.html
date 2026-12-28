@@ -249,8 +249,7 @@
     <div class="field" id="field-switch">
       <label>Boiler switch</label>
       <div class="picker-wrap" id="picker-boiler_switch_entity_id"></div>
-      <div class="hint">The switch or input_boolean controlling the boiler relay (e.g. switch.boiler)</div>
-      <div class="err" id="err-switch">Please select a switch entity.</div>
+      <div class="hint">The switch or input_boolean controlling the boiler relay (e.g. switch.boiler). Leave empty to only monitor: the add-on then measures, predicts and plans, but switches nothing.</div>
     </div>
 
     <div class="field optional" id="field-power">
@@ -736,9 +735,9 @@
     <div class="field">
       <label>Prediction conservatism</label>
       <select id="prediction_conservatism">
-        <option value="low">Low — p50 (optimistic, may run out of hot water)</option>
-        <option value="medium" selected>Medium — p75 (recommended)</option>
-        <option value="high">High — p90 (conservative, more heating)</option>
+        <option value="low">Low — average use (may run out of hot water)</option>
+        <option value="medium" selected>Medium — average + 25 % (recommended)</option>
+        <option value="high">High — average + 50 % (more heating)</option>
       </select>
     </div>
 
@@ -1097,13 +1096,16 @@ function showStep(n) {
 
 function validateAndGoStep(from, to) {
   if (from === 2) {
-    const switchVal = CFG.boiler_switch_entity_id;
-    if (!switchVal) {
-      document.getElementById('err-switch').classList.add('show');
-      document.getElementById('picker-boiler_switch_entity_id').querySelector('.picker-input').classList.add('invalid');
+    // Monitoring without a relay needs the sensors of the standard mode (checked in step 3)
+    if (!CFG.boiler_switch_entity_id && CFG.operation_mode === 'simple') {
+      alert('The Simple mode needs a boiler switch. To only monitor, choose the Standard mode.');
       return;
     }
-    document.getElementById('err-switch').classList.remove('show');
+  }
+  if (from === 3 && !CFG.boiler_switch_entity_id
+      && !(CFG.boiler_water_flow_entity_id && CFG.boiler_water_temp_entity_id)) {
+    alert('Without a boiler switch, select the water flow sensor and the water temperature sensor.');
+    return;
   }
   if (from === 3 && CFG.operation_mode === 'simple') {
     if (!CFG.boiler_case_tmp_entity_id) {

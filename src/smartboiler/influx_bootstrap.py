@@ -180,7 +180,7 @@ class InfluxBootstrapper:
 
     def is_configured(self) -> bool:
         """Returns True only if the minimum required options are present."""
-        return bool(self.host and self.database and self.relay_entity)
+        return bool(self.host and self.database and (self.relay_entity or self.flow_entity))
 
     def should_run(self) -> bool:
         """

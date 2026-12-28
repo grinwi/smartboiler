@@ -46,6 +46,7 @@
     .unit{font-size:1rem;color:#a0aec0}
     .badge{display:inline-block;padding:.2rem .7rem;border-radius:999px;
            font-size:.78rem;font-weight:600;margin-top:.6rem}
+    .badge.monitoring{background:#ebf8ff;color:#2b6cb0}
     .badge.unavailable{background:#e2e8f0;color:#4a5568}
     .badge.off{background:var(--red-l);color:var(--red)}
     .badge.on_idle{background:#fefcbf;color:#744210}
@@ -498,7 +499,7 @@ async function loadOverview() {
     dot.className = 'dot ' + st;
     const badge = document.getElementById('boiler-badge');
     badge.className = 'badge ' + st;
-    badge.textContent = {off:'Off', on_idle:'On — idle', on_heating:'On — heating', unavailable:'Unavailable'}[st] || st;
+    badge.textContent = {off:'Off', on_idle:'On — idle', on_heating:'On — heating', unavailable:'Unavailable', monitoring:'Monitoring only'}[st] || st;
 
     document.getElementById('set-tmp').textContent = (d.set_tmp ?? '—') + '°C';
     document.getElementById('min-tmp').textContent = (d.min_tmp ?? '—') + '°C';
@@ -939,7 +940,7 @@ async function loadPredictor() {
     grid.innerHTML = corner + hrHeaders + rows;
 
     const meta = document.getElementById('pred-meta');
-    meta.textContent = `Quantile: ${d.quantile}  |  Total samples: ${d.total_samples}  |  Global fallback: ${(d.global_fallback||0).toFixed(4)} kWh`;
+    meta.textContent = `Average use: ${(d.daily_mean||0).toFixed(1)} kWh/day  |  Safety margin: +${Math.round((d.margin-1)*100)} %  |  Hours of data: ${d.total_samples}`;
   } catch(e) { console.warn('loadPredictor error', e); }
 }
 

@@ -6,16 +6,43 @@
 # Not part of the public API — prefix _ signals internal use only.
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pandas as pd
+from dateutil.tz import tzlocal
 
 logger = logging.getLogger(__name__)
 
 
 def fmt_ts(dt: datetime) -> str:
-    """Format a datetime as an InfluxDB timestamp literal."""
-    return f"'{dt.strftime('%Y-%m-%dT%H:%M:%SZ')}'"
+    """Format a datetime (naive = local time) as an InfluxDB UTC timestamp literal."""
+    return f"'{dt.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}'"
+
+
+def to_local_naive(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """UTC index → naive local time, the format of the whole consumption history."""
+    return index.tz_convert(tzlocal()).tz_localize(None)
+
+
+def query_points(client, meas: str, entity: str, field: str, t0: str, t1: str) -> pd.Series:
+    """Every stored value of one entity (UTC index). Empty when there is none."""
+    if not entity:
+        return pd.Series(dtype=float)
+    safe_entity = entity.replace("'", "\\'")
+    q = (
+        f'SELECT "{field}" AS "v" FROM "{meas}" '
+        f'WHERE time > {t0} AND time <= {t1} AND "entity_id"=\'{safe_entity}\''
+    )
+    try:
+        result = client.query(q)
+    except Exception as e:
+        logger.debug("InfluxDB query failed (%s / %s): %s", meas, entity, e)
+        return pd.Series(dtype=float)
+    if not result or meas not in result or "v" not in result[meas].columns:
+        return pd.Series(dtype=float)
+    points = pd.to_numeric(result[meas]["v"], errors="coerce").dropna()
+    points.index = pd.to_datetime(points.index, utc=True)
+    return points[~points.index.duplicated(keep="last")].sort_index()
 
 
 def query_series(
@@ -31,7 +58,7 @@ def query_series(
 ) -> pd.Series:
     """
     Execute a 1-minute grouped InfluxDB query for a single entity and return
-    a pandas Series with a tz-naive DatetimeIndex.
+    a pandas Series with a naive local-time DatetimeIndex.
 
     Args:
         client:  influxdb.DataFrameClient (already connected)
@@ -68,7 +95,9 @@ def query_series(
         return pd.Series(dtype=float)
 
     series = df["v"]
-    series.index = pd.to_datetime(series.index, utc=True).tz_localize(None)
+    series.index = to_local_naive(pd.to_datetime(series.index, utc=True))
+    # The hour repeated in autumn would appear twice
+    series = series[~series.index.duplicated(keep="first")]
 
     if dtype == "bool":
         series = series.map(

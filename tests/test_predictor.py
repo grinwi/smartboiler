@@ -1,15 +1,15 @@
 """
-Tests for RollingHistogramPredictor — weekday×hour quantile predictor.
+Tests for RollingHistogramPredictor — weekday×hour mean predictor.
 
 Covers:
 - update() with empty / partial / full DataFrames
 - History window cutoff (HISTORY_WEEKS)
-- Noise filtering (> 0.005 kWh threshold)
-- predict_hour() with enough samples vs. global fallback
+- Hours without use count as zero
+- predict_hour() blending a slot with the same hour of other days
 - predict_next_24h() day-boundary, length, monotone structure
 - has_enough_data() threshold check
 - get_histogram_summary() structure
-- Conservatism levels (p50 / p75 / p90)
+- Conservatism levels (safety margins)
 - Simulation: feed realistic multi-week consumption data and verify predictions
   are within plausible range of true values
 """
@@ -22,7 +22,6 @@ import pytest
 from smartboiler.predictor import (
     RollingHistogramPredictor,
     HISTORY_WEEKS,
-    MIN_SAMPLES_FOR_SLOT,
 )
 
 
@@ -83,7 +82,7 @@ class TestUpdate:
         p = RollingHistogramPredictor()
         p.update(pd.DataFrame())
         assert p._total_samples == 0
-        assert p._global_fallback == 0.0
+        assert p._overall_mean == 0.0
 
     def test_none_df_does_nothing(self):
         p = RollingHistogramPredictor()
@@ -102,17 +101,13 @@ class TestUpdate:
         p.update(df)
         assert len(p._hist) > 0
 
-    def test_filters_noise_below_0005(self):
+    def test_zero_and_missing_hours(self):
+        """Hours without use are kept as zeros, unknown hours are left out."""
         p = RollingHistogramPredictor()
-        now = datetime.now().replace(minute=0, second=0, microsecond=0)
-        idx = pd.date_range(end=now, periods=10, freq="1h")
-        # Mix of noise and real consumption
-        vals = [0.001, 0.003, 0.004, 0.005, 0.006, 0.1, 0.2, 0.3, 0.4, 0.5]
-        df = pd.DataFrame({"consumed_kwh": vals}, index=idx)
-        p.update(df)
-        # Only values > 0.005 should be in histogram (0.006 onwards)
-        all_hist_vals = [v for vals in p._hist.values() for v in vals]
-        assert all(v > 0.005 for v in all_hist_vals)
+        idx = pd.date_range(end=datetime.now(), periods=4, freq="1h")
+        p.update(pd.DataFrame({"consumed_kwh": [0.0, float("nan"), 0.6, -0.1]}, index=idx))
+        assert sorted(v for vals in p._hist.values() for v in vals) == [0.0, 0.0, 0.6]
+        assert p._total_samples == 3
 
     def test_ignores_data_older_than_history_weeks(self):
         p = RollingHistogramPredictor()
@@ -136,16 +131,10 @@ class TestUpdate:
         df1 = _make_df(hours=24 * 7, base_kwh=0.2)
         df2 = _make_df(hours=24 * 7, base_kwh=0.8)
         p.update(df1)
-        fallback1 = p._global_fallback
+        mean1 = p._overall_mean
         p.update(df2)
-        fallback2 = p._global_fallback
-        # Second update with higher values should shift the fallback up
-        assert fallback2 > fallback1
-
-    def test_global_fallback_non_zero_for_real_data(self):
-        p = RollingHistogramPredictor()
-        p.update(_make_df(hours=24 * 7, base_kwh=0.3))
-        assert p._global_fallback > 0.0
+        mean2 = p._overall_mean
+        assert mean2 > mean1
 
     def test_total_samples_counts_recent_rows(self):
         p = RollingHistogramPredictor()
@@ -159,41 +148,36 @@ class TestUpdate:
 # ---------------------------------------------------------------------------
 
 class TestPredictHour:
-    def test_returns_global_fallback_when_slot_has_too_few_samples(self):
-        p = RollingHistogramPredictor()
-        p.update(_make_df(hours=24 * 2, base_kwh=0.3))  # only 2 days = < MIN_SAMPLES_FOR_SLOT
-        # Most weekday×hour slots will have 0-1 samples; fallback should be used
-        result = p.predict_hour(0, 3)
-        assert result == pytest.approx(p._global_fallback)
+    def test_new_slot_uses_same_hour_of_other_days(self):
+        p = RollingHistogramPredictor(conservatism="low")
+        p._hour_mean = {10: 0.2}
+        assert p.predict_hour(0, 10) == pytest.approx(0.2)
 
-    def test_returns_slot_quantile_when_enough_samples(self):
-        p = RollingHistogramPredictor()
-        # Give one slot 10 identical values
-        p._hist[(0, 10)] = [0.5] * 10
-        p._global_fallback = 0.1
-        result = p.predict_hour(0, 10)
-        # p75 of [0.5]*10 = 0.5
-        assert result == pytest.approx(0.5)
+    def test_slot_counts_more_with_more_samples(self):
+        p = RollingHistogramPredictor(conservatism="low")
+        p._hour_mean = {10: 0.2}
+        p._hist[(0, 10)] = [1.0] * 4
+        assert p.predict_hour(0, 10) == pytest.approx(0.6)     # half slot, half hour
+        p._hist[(0, 10)] = [1.0] * 12
+        assert p.predict_hour(0, 10) == pytest.approx(0.8)
 
-    def test_quantile_p50_lower_than_p75(self):
-        p50 = RollingHistogramPredictor(conservatism="low")
-        p75 = RollingHistogramPredictor(conservatism="medium")
-        df = _make_df(hours=24 * 30, base_kwh=0.4, noise=0.1)
-        p50.update(df)
-        p75.update(df)
-        assert p50._global_fallback <= p75._global_fallback
+    @pytest.mark.parametrize("level,margin", [("low", 1.0), ("medium", 1.25), ("high", 1.5), ("?", 1.25)])
+    def test_conservatism_is_a_margin_on_the_mean(self, level, margin):
+        p = RollingHistogramPredictor(conservatism=level)
+        p._hour_mean = {10: 0.4}
+        assert p.predict_hour(0, 10) == pytest.approx(0.4 * margin)
 
-    def test_quantile_p75_lower_than_p90(self):
-        p75 = RollingHistogramPredictor(conservatism="medium")
-        p90 = RollingHistogramPredictor(conservatism="high")
-        df = _make_df(hours=24 * 30, base_kwh=0.4, noise=0.1)
-        p75.update(df)
-        p90.update(df)
-        assert p75._global_fallback <= p90._global_fallback
-
-    def test_unknown_conservatism_defaults_to_p75(self):
-        p = RollingHistogramPredictor(conservatism="ultra_high")
-        assert p.quantile == pytest.approx(0.75)
+    def test_rare_showers_do_not_inflate_the_forecast(self):
+        """Reported case: 0.4 kWh was predicted for every hour, even at 3:00."""
+        rng = np.random.default_rng(1)
+        idx = pd.date_range(end=pd.Timestamp.now().floor("h"), periods=24 * 60, freq="1h")
+        used = [0.6 if t.hour in (11, 19, 20) and rng.random() < 0.15 else 0.0 for t in idx]
+        df = pd.DataFrame({"consumed_kwh": used}, index=idx)
+        p = RollingHistogramPredictor(conservatism="low")
+        p.update(df)
+        assert p.predict_hour(2, 3) == 0.0
+        week = [p.predict_hour(d, h) for d in range(7) for h in range(24)]
+        assert sum(week) / 7 == pytest.approx(sum(used) / 60, rel=0.05)
 
     def test_returns_zero_when_no_data_at_all(self):
         p = RollingHistogramPredictor()
@@ -347,24 +331,19 @@ class TestPredictionSimulation:
         shower_evening = p.predict_hour(today_wd, 18)
         off_peak = p.predict_hour(today_wd, 3)
 
-        # Shower slots have real consumption; hour-3 has zero (filtered) → falls back to global.
-        # The global fallback is computed from peak hours only (zeros filtered), so the
-        # shower prediction should be >= global fallback (not strictly greater).
         assert shower_morning >= off_peak, \
             f"Morning shower {shower_morning:.3f} should be >= off-peak {off_peak:.3f}"
         assert shower_evening >= off_peak, \
             f"Evening shower {shower_evening:.3f} should be >= off-peak {off_peak:.3f}"
 
-    def test_p90_higher_than_p50_for_same_slot(self):
-        p50 = RollingHistogramPredictor(conservatism="low")
-        p90 = RollingHistogramPredictor(conservatism="high")
+    def test_high_conservatism_predicts_more(self):
+        low = RollingHistogramPredictor(conservatism="low")
+        high = RollingHistogramPredictor(conservatism="high")
         df = _make_pattern_df(weeks=8)
-        p50.update(df)
-        p90.update(df)
+        low.update(df)
+        high.update(df)
 
-        # For the high-consumption shower slot with >MIN_SAMPLES_FOR_SLOT data,
-        # p90 must be ≥ p50
-        assert p90.predict_hour(0, 7) >= p50.predict_hour(0, 7)
+        assert high.predict_hour(0, 7) > low.predict_hour(0, 7)
 
     def test_predictions_stable_across_updates(self):
         """Calling update() twice with the same data should give the same predictions."""
@@ -376,18 +355,3 @@ class TestPredictionSimulation:
         pred2 = p.predict_next_24h(datetime(2024, 3, 11, 0, 0))
         for a, b in zip(pred1, pred2):
             assert a == pytest.approx(b)
-
-    def test_fallback_used_for_sparse_new_weekday(self):
-        """If only weekday 0 has data, weekday 6 (Sunday) falls back to global quantile."""
-        p = RollingHistogramPredictor()
-        # Only add data for Monday (weekday=0) at one hour
-        now = datetime.now().replace(minute=0, second=0, microsecond=0)
-        # Make Monday = weekday 0 by aligning to this week's Monday
-        monday = now - timedelta(days=now.weekday())
-        idx = pd.date_range(start=monday - timedelta(weeks=4), periods=4 * 4, freq="1W")
-        vals = [0.5] * len(idx)
-        df = pd.DataFrame({"consumed_kwh": vals}, index=idx)
-        p.update(df)
-
-        sunday_pred = p.predict_hour(6, 12)  # Sunday has no data
-        assert sunday_pred == pytest.approx(p._global_fallback)

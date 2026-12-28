@@ -70,6 +70,8 @@ class HAClient:
 
     def get_state(self, entity_id: str) -> Optional[Dict]:
         """Return the current state object for an entity, or None on error."""
+        if not entity_id:
+            return None
         try:
             return self._get(f"/states/{entity_id}")
         except Exception as e:
@@ -120,6 +122,8 @@ class HAClient:
         end: Optional[datetime] = None,
     ) -> List[Dict]:
         """Return list of historical state objects for an entity."""
+        if not entity_id:
+            return []
         params: Dict[str, str] = {
             "filter_entity_id": entity_id,
             "minimal_response": "true",
@@ -143,6 +147,8 @@ class HAClient:
         self, domain: str, service: str, entity_id: str, **kwargs
     ) -> bool:
         """Call an HA service (e.g. switch.turn_on)."""
+        if not entity_id:
+            return False   # monitoring only: no relay to switch
         data = {"entity_id": entity_id, **kwargs}
         try:
             self._post(f"/services/{domain}/{service}", data)
