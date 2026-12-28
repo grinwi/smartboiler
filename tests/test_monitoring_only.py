@@ -7,7 +7,7 @@ from smartboiler.ha_client import HAClient
 from smartboiler.influx_bootstrap import InfluxBootstrapper
 from smartboiler.setup_config import DEFAULTS, is_setup_complete, validate_config
 from smartboiler.temperature_estimator import TemperatureEstimator
-from tests.test_controller_logic import ctrl  # noqa: F401 — fixture
+from test_controller_logic import ctrl  # noqa: F401 — fixture
 
 SENSORS = {"boiler_water_flow_entity_id": "sensor.flow", "boiler_water_temp_entity_id": "sensor.water"}
 
