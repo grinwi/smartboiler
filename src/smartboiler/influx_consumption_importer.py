@@ -102,10 +102,13 @@ def fetch_consumption_chunk(
     t0 = fmt_ts(start)
     t1 = fmt_ts(end)
 
-    relay_series = query_series(
-        client, meas=meas_state, entity=relay_entity,
-        field="value", agg="last", t0=t0, t1=t1, fill="null", dtype="bool",
-    )
+    if relay_entity:
+        relay_series = query_series(
+            client, meas=meas_state, entity=relay_entity,
+            field="value", agg="last", t0=t0, t1=t1, fill="null", dtype="bool",
+        )
+    else:   # monitoring only: no relay history, just the consumption
+        relay_series = pd.Series(False, index=_build_minute_index(start, end))
     if relay_series.empty:
         return pd.DataFrame()
 
@@ -151,6 +154,8 @@ def fetch_consumption_chunk(
         "power_w": "mean",
     })
     df_hourly["relay_on"] = df_hourly["relay_on"] > 0.5
+    if not relay_entity:
+        return df_hourly.dropna(subset=["consumed_kwh"])
     return df_hourly.dropna(how="all")
 
 

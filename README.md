@@ -120,7 +120,7 @@ An explicit schedule can also be set in configuration (e.g. `"22:00-06:00,12:05-
 | Component | Purpose |
 |-----------|---------|
 | Home Assistant | Data source + service calls |
-| Shelly Plus 1PM (or any HA switchable relay) | Boiler power control |
+| Shelly Plus 1PM (or any HA switchable relay) | Boiler power control (optional: without it the add-on only monitors) |
 
 Without sensors the system can still control heating based on time-of-use tariffs and HDO schedule — just without consumption-aware optimisation.
 

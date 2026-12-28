@@ -35,9 +35,9 @@ class _Client:
         return {"state": pd.DataFrame({"v": "on"}, index=minutes)}
 
 
-def _import(flow_points):
+def _import(flow_points, relay="boiler"):
     return fetch_consumption_chunk(
-        client=_Client(flow_points), relay_entity="boiler", flow_entity="flow",
+        client=_Client(flow_points), relay_entity=relay, flow_entity="flow",
         water_tmp_entity="water", power_entity="", cold_water_tmp=10.0, boiler_watt=2000,
         meas_state="state", meas_flow="L/min", meas_temp="°C", meas_power="W",
         start=datetime(2026, 12, 1, 6), end=datetime(2026, 12, 1, 8),
@@ -64,3 +64,8 @@ def test_steady_flow_without_new_values_continues():
 def test_flow_of_a_dead_sensor_ends():
     use = _import({"2026-12-01T05:30:00Z": 6.0, "2026-12-01T06:50:00Z": 0.0})
     assert use.sum() == pytest.approx(30 * 4.186 * 40 / 3600)   # 5 minutes at most
+
+
+def test_import_works_without_a_relay():
+    points = {"2026-12-01T05:30:20Z": 6.0, "2026-12-01T05:30:30Z": 0.0}
+    assert _import(points, relay="").sum() == pytest.approx(_import(points).sum())

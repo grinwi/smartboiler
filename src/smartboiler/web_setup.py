@@ -111,7 +111,7 @@ INFLUX_BOOTSTRAP_SECTIONS = [
             {
                 "cfg_key": "influxdb_standard_relay_entity_id",
                 "label": "Boiler relay entity",
-                "hint": "State history of the boiler relay in InfluxDB.",
+                "hint": "State history of the boiler relay in InfluxDB. Leave empty without a relay.",
             },
             {
                 "cfg_key": "influxdb_standard_power_entity_id",

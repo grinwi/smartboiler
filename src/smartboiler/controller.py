@@ -88,7 +88,8 @@ class SmartBoilerController:
         self._options = dict(options)
 
         # ── Config ────────────────────────────────────────────────────────
-        self.boiler_switch_entity_id = options["boiler_switch_entity_id"]
+        # Empty = monitoring only: measure, predict and plan, but switch nothing
+        self.boiler_switch_entity_id = (options.get("boiler_switch_entity_id") or "").strip()
         self.boiler_power_entity_id = options.get("boiler_power_entity_id") or None
         self.boiler_water_flow_entity_id = options.get("boiler_water_flow_entity_id") or None
         self.boiler_water_temp_entity_id = options.get("boiler_water_temp_entity_id") or None
@@ -766,6 +767,9 @@ class SmartBoilerController:
             relay_state_str = relay_state_obj["state"] if relay_state_obj else None
             relay_on = relay_state_str == "on"
             relay_unavailable = _is_hdo_unavailable_state(relay_state_str)
+            monitoring = not self.boiler_switch_entity_id
+            if monitoring:
+                relay_on = True   # only its thermostat switches the boiler
 
             power_w: Optional[float] = None
             if self.boiler_power_entity_id:
@@ -777,7 +781,8 @@ class SmartBoilerController:
                         power_w = None
 
             # HDO observation
-            self.hdo_learner.observe(datetime.now().astimezone(), relay_unavailable)
+            if not monitoring:
+                self.hdo_learner.observe(datetime.now().astimezone(), relay_unavailable)
 
             # ── Thermal model observations ────────────────────────────────
             now_ts = time.time()
@@ -835,6 +840,9 @@ class SmartBoilerController:
                     dt_s      = float(CONTROL_LOOP_INTERVAL_S),
                     T_in      = float(inlet_tmp_for_est) if inlet_tmp_for_est is not None else None,
                 )
+
+            if monitoring:
+                return
 
             # Freeze protection (always takes priority)
             if boiler_tmp < 5.0:
@@ -1005,10 +1013,13 @@ class SmartBoilerController:
             spot_copy = dict(self._spot_prices)
 
         boiler_tmp = self._last_boiler_tmp
-        relay_on = self.ha.is_entity_on(self.boiler_switch_entity_id)
+        monitoring = not self.boiler_switch_entity_id
+        relay_on = None if monitoring else self.ha.is_entity_on(self.boiler_switch_entity_id)
         last_leg = self.store.get_last_legionella_heating()
 
-        if relay_on is None:
+        if monitoring:
+            boiler_status = "monitoring"
+        elif relay_on is None:
             boiler_status = "unavailable"
         elif not relay_on:
             boiler_status = "off"

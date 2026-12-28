@@ -79,6 +79,12 @@ class TemperatureEstimator:
             "default_value": float(self._area_tmp_default),
         }
 
+    def _relay_on(self) -> Optional[bool]:
+        """Relay state; a boiler without a relay is always powered."""
+        if not self._switch_entity_id:
+            return True
+        return self._ha.is_entity_on(self._switch_entity_id)
+
     def get_ambient_tmp(self) -> float:
         """Return current ambient temperature near the boiler."""
         return self._get_ambient_context()["value"]
@@ -100,7 +106,7 @@ class TemperatureEstimator:
             if direct_val is not None:
                 direct_val = float(direct_val)
 
-        relay_on = self._ha.is_entity_on(self._switch_entity_id)
+        relay_on = self._relay_on()
 
         power = None
         if self._power_entity_id:
@@ -286,7 +292,7 @@ class TemperatureEstimator:
         #                   decaying exponentially).  Skip L3 and fall to L4.
         if self._power_entity_id:
             power = self._ha.get_state_value(self._power_entity_id)
-            relay_on = self._ha.is_entity_on(self._switch_entity_id)
+            relay_on = self._relay_on()
             if relay_on and power is not None:
                 if float(power) < 50:
                     # Thermostat tripped → water is at set temperature
@@ -300,7 +306,7 @@ class TemperatureEstimator:
         # we cannot distinguish "thermostat tripped" from "actively heating", so
         # the safe fallback is to skip L3 whenever the relay is ON.
         if self._case_tmp_entity_id and self._thermal_model is not None:
-            if self._ha.is_entity_on(self._switch_entity_id):
+            if self._relay_on():
                 return last_known
             case_tmp = self._ha.get_state_value(self._case_tmp_entity_id)
             if case_tmp is not None:
