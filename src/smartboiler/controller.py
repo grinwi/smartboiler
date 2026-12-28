@@ -202,6 +202,13 @@ class SmartBoilerController:
         from smartboiler.solax_cloud import from_config as solax_from_config
         self.solax = solax_from_config(options)
 
+        # Energy tab of the dashboard (display only, not used for control)
+        from smartboiler.energy_flow import EnergyFlow
+        self.energy_flow: Optional[EnergyFlow] = (
+            EnergyFlow(self.solax, self._read_export_w, self.battery_capacity_kwh)
+            if self.solax else None
+        )
+
         # Real-time PV surplus heating (needs a live export reading)
         from smartboiler.surplus_dispatcher import SurplusDispatcher
         self.surplus_dispatcher: Optional[SurplusDispatcher] = (
@@ -1080,6 +1087,8 @@ class SmartBoilerController:
             return self._get_predictor_data()
         if endpoint == "temperature_estimation":
             return self._get_temperature_estimation_data()
+        if endpoint == "energy":
+            return self.energy_flow.dashboard_data() if self.energy_flow else {"configured": False}
         return {}
 
     def _get_history_data(self, period: str = "7d") -> Dict:
@@ -1474,6 +1483,11 @@ class SmartBoilerController:
         )
         dash_thread.start()
         logger.info("Dashboard started on :8099")
+
+        if self.energy_flow is not None:
+            threading.Thread(
+                target=self.energy_flow.run_forever, daemon=True, name="energy-flow"
+            ).start()
 
         if self._build_influx_bootstrapper().should_run():
             self.start_influx_bootstrap(source="startup")
