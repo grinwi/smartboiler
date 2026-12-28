@@ -336,6 +336,50 @@ class TestComputeConsumedFromFlow:
         )
         assert result.isna().all()
 
+    @pytest.mark.parametrize("offset_s", [0, 5, 25, 50])
+    def test_short_draw_counts_its_real_duration(self, collector_with_flow, offset_s):
+        """20 s at 6 L/min is 2 L wherever it falls relative to the full minute."""
+        start = datetime(2024, 3, 11, 10, 0)
+        end = datetime(2024, 3, 11, 11, 0)
+        tap_on = start + timedelta(minutes=10, seconds=offset_s)
+        flow_hist = _ha_history("sensor.flow", [
+            (start, 0.0), (tap_on, 6.0), (tap_on + timedelta(seconds=20), 0.0)])
+        temp_hist = [_ha_state("sensor.water_temp", "55.0", start)]
+        result = collector_with_flow._compute_consumed_kwh_from_flow(
+            flow_hist, temp_hist, start, end)
+        assert result.sum() == pytest.approx(2.0 * 4.186 * 45 / 3600)
+
+
+class TestMeanFlowPerMinute:
+    START = datetime(2024, 3, 11, 10, 0)
+    END = datetime(2024, 3, 11, 10, 10)
+
+    def _flow(self, events):
+        minutes = pd.date_range(self.START, self.END, freq="1min")
+        return HADataCollector._mean_flow_per_minute(
+            _ha_history("sensor.flow", events), minutes, self.END)
+
+    def test_draw_is_split_between_minutes(self):
+        flow = self._flow([(self.START + timedelta(seconds=90), 6.0),
+                           (self.START + timedelta(seconds=150), 0.0)])
+        assert flow.iloc[:4].tolist() == pytest.approx([0, 3, 3, 0])
+
+    def test_state_from_before_the_window_counts_only_inside(self):
+        flow = self._flow([(self.START - timedelta(minutes=30), 6.0),
+                           (self.START + timedelta(minutes=2), 0.0)])
+        assert flow.sum() == pytest.approx(12.0)
+
+    def test_last_state_ends_with_the_window(self):
+        assert self._flow([(self.END - timedelta(minutes=1), 6.0)]).sum() == pytest.approx(6.0)
+
+    def test_unavailable_or_infinite_is_no_flow(self):
+        t = self.START + timedelta(minutes=1)
+        assert self._flow([(self.START, 6.0), (t, "unavailable")]).sum() == pytest.approx(6.0)
+        assert self._flow([(self.START, "inf")]).sum() == 0
+
+    def test_no_history(self):
+        assert (self._flow([]) == 0).all()
+
 
 # ---------------------------------------------------------------------------
 # _estimate_consumed_from_relay()
