@@ -185,7 +185,7 @@ class HADataCollector:
     ) -> pd.Series:
         """Compute consumed kWh from water flow (L/min) and outlet temperature."""
         minutes = pd.date_range(start, end, freq="1min")
-        flow = self._states_to_series(flow_history, start, end, dtype="float").fillna(0)
+        flow = self._mean_flow_per_minute(flow_history, minutes, end)
         temp_out = self._states_to_series(temp_history, start, end, dtype="float")
         # Q = m * c * ΔT  where m = flow (L/min) * density (1 kg/L)
         # kWh per minute = flow_l_min * 4.186 kJ/(kg·K) * (T_out - T_cold) / 3600
@@ -194,6 +194,39 @@ class HADataCollector:
         kwh_per_min = flow * 4.186 * delta_t / 3600.0
         consumed = pd.Series(kwh_per_min.values, index=minutes)
         return consumed
+
+    @staticmethod
+    def _mean_flow_per_minute(
+        history: List[Dict], minutes: pd.DatetimeIndex, end: datetime
+    ) -> pd.Series:
+        """Time-weighted average flow (L/min) in each minute.
+
+        Taps often run for less than a minute, so a single sample per minute
+        would miss a draw or count it as a whole minute. Each state lasts until
+        the next one (the last until ``end``); unavailable or invalid = no flow.
+        """
+        no_flow = pd.Series(0.0, index=minutes)
+        points: Dict[float, float] = {}
+        for state_obj in history:
+            ts = pd.to_datetime(
+                state_obj.get("last_changed") or state_obj.get("last_updated"),
+                utc=True, errors="coerce",
+            )
+            if pd.isna(ts):
+                continue
+            value = pd.to_numeric(state_obj.get("state"), errors="coerce")
+            points[ts.timestamp()] = float(value) if np.isfinite(value) else 0.0
+        if not points or minutes.empty:
+            return no_flow
+
+        # Naive local index → epoch seconds, matching how the states were stored.
+        edges = np.array([m.to_pydatetime().timestamp() for m in minutes])
+        edges = np.append(edges, edges[-1] + 60.0)
+        times = np.array(sorted(points))
+        flow = np.array([points[t] for t in times])
+        times = np.append(times, max(end.timestamp(), times[-1]))
+        litres = np.concatenate([[0.0], np.cumsum(flow * np.diff(times) / 60.0)])
+        return pd.Series(np.diff(np.interp(edges, times, litres)), index=minutes)
 
     def _estimate_consumed_from_relay(self, relay_series: pd.Series) -> pd.Series:
         """Very rough fallback: assume each ON minute means the boiler heated.
