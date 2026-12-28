@@ -939,7 +939,7 @@ async function loadPredictor() {
     grid.innerHTML = corner + hrHeaders + rows;
 
     const meta = document.getElementById('pred-meta');
-    meta.textContent = `Quantile: ${d.quantile}  |  Total samples: ${d.total_samples}  |  Global fallback: ${(d.global_fallback||0).toFixed(4)} kWh`;
+    meta.textContent = `Average use: ${(d.daily_mean||0).toFixed(1)} kWh/day  |  Safety margin: +${Math.round((d.margin-1)*100)} %  |  Hours of data: ${d.total_samples}`;
   } catch(e) { console.warn('loadPredictor error', e); }
 }
 

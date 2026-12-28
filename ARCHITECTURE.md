@@ -62,7 +62,6 @@ It reads entity states and history from HA via the Supervisor REST API, and writ
                    │   /data/ (persistent volume)      │
                    │   ├── state.json                  │
                    │   ├── consumption_history.pkl     │
-                   │   ├── predictor.pkl               │
                    │   ├── hdo_learner.pkl             │
                    │   └── smartboiler_setup.json      │
                    └───────────────────────────────────┘
@@ -173,32 +172,29 @@ StateStore.save_consumption_history()   ──► /data/consumption_history.pkl
          ▼
 RollingHistogramPredictor.update(df)
   ├── cutoff = now − 12 weeks
-  ├── filter: consumed_kwh > 0.005  (remove sensor noise)
-  └── build histogram:
-      _hist[(weekday, hour)] = [list of kWh values from matching slots]
+  ├── _hist[(weekday, hour)] = [kWh of matching hours, zeros included]
+  └── _hour_mean[hour]       = mean of that hour on all days
          │
          ▼
 RollingHistogramPredictor.predict_next_24h()
   for each of next 24 hours:
-      key = (dt.weekday(), dt.hour)
-      if len(_hist[key]) >= 4:
-          prediction = np.quantile(_hist[key], self.quantile)  # p50/p75/p90
-      else:
-          prediction = global_fallback_quantile   # fallback until enough data
+      n    = len(_hist[key])
+      mean = (sum(_hist[key]) + 4 × _hour_mean[hour]) / (n + 4)
+      prediction = margin × mean      # margin 1.0 / 1.25 / 1.5 (low/medium/high)
 ```
 
 **Why histogram instead of LSTM?**
 
 | Criterion | Rolling Histogram | LSTM |
 |-----------|-------------------|------|
-| Min data to start | 1-2 weeks (global fallback) | 3-6 months |
+| Min data to start | 1-2 weeks (mean of the same hour) | 3-6 months |
 | Training time | < 1 ms | minutes (GPU) or hours (CPU) |
 | Dependencies | numpy | TensorFlow / PyTorch |
 | Accuracy vs routine | Excellent | Excellent |
 | Accuracy vs non-routine | Falls back to base rate | Same |
 | Memory footprint | < 1 MB | 50-500 MB |
 
-For a typical single-family household, the LSTM offered no measurable accuracy improvement over p75 histogram when less than 6 months of data was available — and most installations never accumulate more than a few months before routines change anyway.
+For a typical single-family household, the LSTM offered no measurable accuracy improvement over a histogram when less than 6 months of data was available — and most installations never accumulate more than a few months before routines change anyway.
 
 ---
 
@@ -441,7 +437,6 @@ All state is persisted to `/data/` — the HA add-on persistent volume that surv
 ├── consumption_history.pkl   DataFrame (90-day rolling window)
 │     Columns: consumed_kwh, relay_on, power_w
 │     Index:   DatetimeIndex (hourly)
-├── predictor.pkl             RollingHistogramPredictor object
 │     _hist: Dict[(weekday, hour) → List[float]]
 └── hdo_learner.pkl           HDOLearner object
       _observations: Dict[slot_key → List[(timestamp, bool)]]

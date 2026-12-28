@@ -943,7 +943,6 @@ class TestInfluxBootstrapRefresh:
         info = ctrl._refresh_after_influx_bootstrap()
 
         ctrl.predictor.update.assert_called_once_with(df)
-        ctrl.store.save_pickle.assert_any_call("predictor", ctrl.predictor)
         assert ctrl._forecast_24h == [0.3] * 24
         assert info["predictor_total_samples"] == 48
         assert info["predictor_ready"] is True

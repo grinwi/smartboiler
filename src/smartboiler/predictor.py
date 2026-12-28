@@ -2,24 +2,23 @@
 # Faculty of Information Technology, Brno University of Technology, 2024
 # Author: Adam Grünwald
 #
-# Rolling histogram predictor — per-(weekday × hour) quantile over last 12 weeks.
+# Rolling histogram predictor — mean use per (weekday × hour) over the last 12 weeks.
 #
-# Why quantile instead of mean?
-#   Hot water consumption within a given slot is right-skewed: most hours have zero
-#   or minimal use, but occasional heavy draws (showers, baths) pull the mean up.
-#   A quantile estimate (p75 by default) is much more robust to this skew and gives
-#   a conservative "plan for this much" number that's rarely exceeded.
+# Why the mean, with hours without any use counted as zero?
+#   Hot water is used in short, irregular draws. The mean is the only simple
+#   statistic whose 24 hourly values add up to the real daily consumption, which
+#   is what the scheduler needs. (A quantile of only the hours with some use
+#   predicted several times too much, even at night.) A safety margin on top
+#   protects against running out of hot water.
+#
+# Little data:
+#   A (weekday, hour) slot gets one sample per week, so it is blended with the
+#   mean of the same hour on all days. The more samples, the more the slot counts.
 #
 # Why not LSTM?
 #   With < 6 months of data (typical for a new installation) an LSTM offers no
 #   measurable accuracy improvement over a well-tuned histogram.  The histogram
 #   requires no training, no GPU, and < 1 ms per prediction cycle.
-#
-# Fallback strategy:
-#   If a (weekday, hour) slot has fewer than MIN_SAMPLES_FOR_SLOT observations
-#   (new installation, or rarely-used slot), the global quantile of all non-zero
-#   consumption hours is returned instead.  This is intentionally conservative —
-#   it avoids under-heating during the learning period.
 
 import logging
 from datetime import datetime
@@ -31,27 +30,24 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 HISTORY_WEEKS = 12
-# Minimum observations before trusting a per-slot prediction.
-# 4 is intentionally low — for a slot that fires e.g. every Saturday morning,
-# 4 observations correspond to just one month of data, which is already enough
-# to distinguish "this household showers at this time" from background noise.
-# Increasing this delays adaptation and keeps more slots in fallback mode longer.
-MIN_SAMPLES_FOR_SLOT = 4
+# The mean of the same hour on all days weighs as much as this many samples.
+PRIOR_SAMPLES = 4
+# conservatism setting -> multiplier of the mean
+SAFETY_MARGINS = {"low": 1.0, "medium": 1.25, "high": 1.5}
 
 
 class RollingHistogramPredictor:
-    """Predicts hourly hot water consumption via weekly histogram quantile."""
+    """Predicts hourly hot water consumption from the mean of similar past hours."""
 
     def __init__(self, conservatism: str = "medium"):
         """
         Args:
-            conservatism: "low" (p50), "medium" (p75), "high" (p90)
+            conservatism: "low" (mean), "medium" (mean + 25 %), "high" (mean + 50 %)
         """
-        q_map = {"low": 0.50, "medium": 0.75, "high": 0.90}
-        self.quantile = q_map.get(conservatism, 0.75)
-        # (weekday, hour) → list of kWh values from non-zero consumption hours
-        self._hist: Dict[Tuple[int, int], List[float]] = {}
-        self._global_fallback: float = 0.0
+        self.margin = SAFETY_MARGINS.get(conservatism, SAFETY_MARGINS["medium"])
+        self._hist: Dict[Tuple[int, int], List[float]] = {}   # (weekday, hour) → kWh, zeros included
+        self._hour_mean: Dict[int, float] = {}                # hour → mean kWh over all days
+        self._overall_mean: float = 0.0                       # for hours never seen
         self._total_samples: int = 0
 
     def update(self, df: pd.DataFrame, now: Optional[pd.Timestamp] = None) -> None:
@@ -65,41 +61,26 @@ class RollingHistogramPredictor:
 
         now = pd.Timestamp.now() if now is None else pd.Timestamp(now)
         cutoff = now - pd.Timedelta(weeks=HISTORY_WEEKS)
-        df_recent = df[df.index >= cutoff].copy()
-        # Only include hours with meaningful consumption (filter sensor noise)
-        df_nonzero = df_recent[df_recent["consumed_kwh"] > 0.005]
+        used = df.loc[df.index >= cutoff, "consumed_kwh"].astype(float).dropna().clip(lower=0.0)
 
         self._hist = {}
-        for ts, row in df_nonzero.iterrows():
-            key = (ts.weekday(), ts.hour)
-            self._hist.setdefault(key, []).append(float(row["consumed_kwh"]))
-
-        self._total_samples = len(df_recent)
-
-        all_vals = df_nonzero["consumed_kwh"].values
-        if len(all_vals) > 0:
-            self._global_fallback = float(np.quantile(all_vals, self.quantile))
-        else:
-            self._global_fallback = 0.0
+        for ts, kwh in used.items():
+            self._hist.setdefault((ts.weekday(), ts.hour), []).append(float(kwh))
+        self._hour_mean = {int(h): float(m) for h, m in used.groupby(used.index.hour).mean().items()}
+        self._overall_mean = float(used.mean()) if len(used) else 0.0
+        self._total_samples = len(used)
 
         logger.info(
-            "Predictor updated: %d total hours, %d non-zero slots, global_p%.0f=%.4f kWh",
-            self._total_samples,
-            len(self._hist),
-            self.quantile * 100,
-            self._global_fallback,
+            "Predictor updated: %d hours, mean %.2f kWh/day, safety margin %+.0f %%",
+            self._total_samples, sum(self._hour_mean.values()), (self.margin - 1) * 100,
         )
 
     def predict_hour(self, weekday: int, hour: int) -> float:
-        """Return predicted consumption (kWh) for a specific weekday+hour.
-
-        Falls back to global quantile if the slot has too few samples.
-        """
-        key = (weekday, hour)
-        values = self._hist.get(key, [])
-        if len(values) >= MIN_SAMPLES_FOR_SLOT:
-            return float(np.quantile(values, self.quantile))
-        return self._global_fallback
+        """Return predicted consumption (kWh) for a specific weekday+hour."""
+        values = self._hist.get((weekday, hour), [])
+        hour_mean = self._hour_mean.get(hour, self._overall_mean)
+        mean = (sum(values) + PRIOR_SAMPLES * hour_mean) / (len(values) + PRIOR_SAMPLES)
+        return self.margin * mean
 
     def predict_next_24h(self, from_dt: Optional[datetime] = None) -> List[float]:
         """Return predicted consumption for the next 24 hours (starting from_dt)."""

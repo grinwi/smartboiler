@@ -166,10 +166,7 @@ class SmartBoilerController:
         )
 
         self.predictor = RollingHistogramPredictor(conservatism=self.prediction_conservatism)
-        saved_predictor = self.store.load_pickle("predictor")
-        if saved_predictor is not None:
-            self.predictor = saved_predictor
-            logger.info("Predictor restored from disk.")
+        self.predictor.update(self.store.load_consumption_history())
 
         self.hdo_learner = self._new_hdo_learner()
         saved_hdo = self.store.load_pickle("hdo_learner")
@@ -343,7 +340,6 @@ class SmartBoilerController:
 
             # 2. Update predictor
             self.predictor.update(df_history)
-            self.store.save_pickle("predictor", self.predictor)
 
             # 2b. Simple Mode: finalize yesterday's daily estimate on day rollover
             if self.flow_estimator is not None:
@@ -1195,9 +1191,9 @@ class SmartBoilerController:
                 }
         return {
             "heatmap":         grid,
-            "quantile":        self.predictor.quantile,
+            "margin":          self.predictor.margin,
             "total_samples":   self.predictor._total_samples,
-            "global_fallback": round(self.predictor._global_fallback, 4),
+            "daily_mean":      round(sum(self.predictor._hour_mean.values()), 2),
         }
 
     # ── Simple Mode helpers ───────────────────────────────────────────────
@@ -1318,7 +1314,6 @@ class SmartBoilerController:
         """Refresh predictor/dashboard state from the newly imported history."""
         df_history = self.store.load_consumption_history()
         self.predictor.update(df_history)
-        self.store.save_pickle("predictor", self.predictor)
 
         forecast = self.predictor.predict_next_24h()
         with self._lock:

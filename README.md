@@ -39,12 +39,12 @@ SmartBoiler runs two parallel workflows inside a Home Assistant add-on:
 
 ### Prediction — Rolling Histogram
 
-Instead of an LSTM network, SmartBoiler uses a **per-(weekday, hour) quantile histogram** over the last 12 weeks of actual consumption data pulled from HA entity history. This approach:
+Instead of an LSTM network, SmartBoiler uses a **per-(weekday, hour) average** over the last 12 weeks of actual consumption data pulled from HA entity history. This approach:
 
-- Works from the very first weeks of data (global quantile fallback until enough per-slot samples accumulate)
+- Works from the very first weeks of data (until a slot has enough samples, it leans on the same hour of other days)
 - Requires zero GPU, zero model training time
 - Adapts naturally to changing household routines (old data ages out of the 12-week window)
-- Uses p50/p75/p90 quantile — configurable via `prediction_conservatism` setting
+- Adds a safety margin of 0/25/50 % (low/medium/high) — configurable via `prediction_conservatism` setting
 
 ### Scheduling — Greedy Cost Minimisation
 
