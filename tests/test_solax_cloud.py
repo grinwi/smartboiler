@@ -79,7 +79,7 @@ def test_empty_result(http):
 # ── Battery as a separate device ─────────────────────────────────────────────
 
 INVERTER_ONLY = {"code": 10000, "result": [{"MPPTTotalInputPower": 164, "gridPower": -709,
-                                            "batterySOC": None, "registerNo": "REG1"}]}
+                                            "batterySOC": None}]}
 BATTERY_OK = {"code": 10000, "result": [{"batterySOC": None}, {"batterySOC": 28, "chargeDischargePower": -5482}]}
 
 
@@ -87,13 +87,13 @@ def _by_device(battery):
     return lambda *a, **kw: _resp(battery if kw["params"]["deviceType"] == 2 else INVERTER_ONLY)
 
 
-def test_battery_is_read_by_registration_number(http):
+def test_battery_is_read_by_inverter_serial(http):
     _, get = http
     get.side_effect = _by_device(BATTERY_OK)
     c = _client()
     assert c.battery_soc() == 28 and c.battery()["chargeDischargePower"] == -5482
     assert get.call_args.kwargs["params"] == {
-        "snList": "REG1", "deviceType": 2, "businessType": 1, "requestSnType": 1}
+        "snList": "SN123", "deviceType": 2, "businessType": 1, "requestSnType": 1}
     assert get.call_count == 2   # inverter + battery, then cached
 
 
@@ -104,11 +104,6 @@ def test_battery_failure_is_cached_and_keeps_inverter_values(http):
     assert c.battery_soc() is None and c.battery() == {} and c.pv_power_w() == 164
     assert "no permission" in c.battery_error
     assert get.call_count == 2 and post.call_count == 1
-
-
-def test_battery_needs_registration_number(http):
-    c = _client()
-    assert c.battery() == {} and "registration number" in c.battery_error
 
 
 def test_from_config_requires_all_three():

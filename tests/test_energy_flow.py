@@ -24,7 +24,7 @@ def test_import_with_idle_battery():
     f = calculate_flow(MORNING, -2630.0)
     assert f["pv_w"] == 274 and f["grid_w"] == -2630 and f["battery_soc"] == 8
     assert f["battery_w"] == 0 and f["battery_estimated"]   # 31 W is only conversion loss
-    assert f["home_w"] == 2935 and not f["grid_sign_suspicious"]
+    assert f["home_w"] == 2935 and not f["surplus_sign_suspicious"]
 
 
 # Values an X3-Hybrid-G4 really sent: no battery fields, totalActivePower stuck at 0.
@@ -36,6 +36,13 @@ def test_x3_hybrid_g4_uses_phase_powers():
     f = calculate_flow(X3_G4, -709.0)
     assert f["home_w"] == 913                             # 204 inverter + 709 grid
     assert f["battery_w"] == 0 and f["battery_estimated"]  # 164 - 204 is within the losses
+
+
+def test_inverter_losses_are_not_shown_as_discharging():
+    # Real reading while the SolaX app showed 0 W at the battery.
+    f = calculate_flow({"MPPTTotalInputPower": 91, "acPower1": 31, "acPower2": 69,
+                        "acPower3": 50, "gridPower": -774}, -774.0)
+    assert f["battery_w"] == 0 and f["home_w"] == 924
 
 
 def test_battery_read_as_its_own_device():
@@ -50,7 +57,7 @@ def test_battery_read_as_its_own_device():
 
 def test_missing_battery_reports_reason():
     d = _flow(X3_G4, -709.0).dashboard_data()
-    assert d["battery_error"] == "no battery" and d["flow"]["home_w"] == 913
+    assert d["data_time"] is None and d["battery_error"] == "no battery" and d["flow"]["home_w"] == 913
 
 
 def test_battery_estimated_from_balance():
@@ -73,9 +80,18 @@ def test_missing_values_stay_unknown(data, export_w):
     assert f["home_w"] is None and f["battery_w"] is None
 
 
-def test_reversed_grid_sign_is_reported():
-    f = calculate_flow(MORNING, 2630.0)
-    assert f["grid_sign_suspicious"] and f["home_w"] is None
+def test_grid_comes_from_solax_and_reversed_surplus_setting_is_reported():
+    f = calculate_flow(X3_G4, 709.0)      # surplus heating believes it exports
+    assert f["grid_w"] == -709 and f["home_w"] == 913 and f["surplus_sign_suspicious"]
+
+
+@pytest.mark.parametrize("export_w", [-709.0, 50.0, None])
+def test_no_warning_for_same_direction_or_small_power(export_w):
+    assert not calculate_flow(X3_G4, export_w)["surplus_sign_suspicious"]
+
+
+def test_impossible_home_power_is_unknown():
+    assert calculate_flow(MORNING, 2630.0)["home_w"] is None
 
 
 def test_history_is_limited_to_24h():

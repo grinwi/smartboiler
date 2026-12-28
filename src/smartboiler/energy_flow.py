@@ -21,8 +21,9 @@ logger = logging.getLogger(__name__)
 
 SAMPLE_INTERVAL_S = 300           # the inverter updates the cloud every ~5 min
 HISTORY_SAMPLES = 24 * 3600 // SAMPLE_INTERVAL_S
-IDLE_W = 50                       # conversion losses look like a battery flow this small
-NEGATIVE_HOME_W = -100            # a house cannot produce: the grid sign is wrong
+IDLE_W = 100                      # conversion losses look like a battery flow this small
+NEGATIVE_HOME_W = -100            # a house cannot produce: the readings do not fit together
+SIGN_CHECK_W = 200                # compare grid directions only above this power
 
 
 def _num(value) -> Optional[float]:
@@ -42,7 +43,13 @@ def _inverter_ac_w(data: Dict) -> Optional[float]:
 
 
 def calculate_flow(data: Dict, export_w: Optional[float], battery_data: Optional[Dict] = None) -> Dict:
-    """Power flows in W from SolaX realtime fields and the current grid export."""
+    """Power flows in W from SolaX realtime fields.
+
+    The grid value comes from the same SolaX reading as the rest, so the numbers
+    fit together and match the SolaX app. export_w is what surplus heating uses
+    (possibly another sensor): it is the fallback, and the two are compared to
+    reveal a wrong "shows import as positive" setting.
+    """
     # Some models report the battery with the inverter, others as its own device.
     bat = {**(battery_data or {}), **{
         k: data[k] for k in ("batterySOC", "chargeDischargePower") if data.get(k) is not None}}
@@ -56,13 +63,20 @@ def calculate_flow(data: Dict, export_w: Optional[float], battery_data: Optional
             battery = 0.0
         estimated = True
 
+    grid = _num(data.get("gridPower"))
+    opposite = (grid is not None and export_w is not None and grid * export_w < 0
+                and min(abs(grid), abs(export_w)) >= SIGN_CHECK_W)
+    if grid is None:
+        grid = export_w
+
     home = None
-    if export_w is not None:
+    if grid is not None:
         if ac is not None:
-            home = ac - export_w
+            home = ac - grid
         elif pv is not None and battery is not None:
-            home = pv - battery - export_w
-    wrong_sign = home is not None and home < NEGATIVE_HOME_W
+            home = pv - battery - grid
+    if home is not None:
+        home = None if home < NEGATIVE_HOME_W else max(0.0, home)
 
     return {
         "pv_w": pv,
@@ -70,9 +84,9 @@ def calculate_flow(data: Dict, export_w: Optional[float], battery_data: Optional
         "battery_estimated": estimated,
         "battery_soc": _num(bat.get("batterySOC")),
         "battery_kwh": _num(bat.get("batteryRemainings")),
-        "grid_w": export_w,
-        "home_w": None if wrong_sign or home is None else max(0.0, home),
-        "grid_sign_suspicious": wrong_sign,
+        "grid_w": grid,
+        "home_w": home,
+        "surplus_sign_suspicious": opposite,
     }
 
 
@@ -126,6 +140,7 @@ class EnergyFlow:
         return {
             **result,
             "flow": flow,
+            "data_time": data.get("plantLocalTime"),   # when the inverter sent the values
             "battery_error": self.solax.battery_error if soc is None else None,
             "today": {"pv_kwh": _num(data.get("dailyYield")),
                       "inverter_kwh": _num(data.get("dailyACOutput")),
