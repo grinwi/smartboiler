@@ -149,10 +149,9 @@
     .flow .val{font-size:18px;font-weight:700}
     .flow .sub{font-size:11px;fill:var(--gray)}
     .flow .link{stroke:var(--border);stroke-width:4;fill:none}
-    .flow .link.on{stroke-dasharray:8 8;animation:flow 1s linear infinite}
-    .flow .link.on.rev{animation-direction:reverse}
-    @keyframes flow{from{stroke-dashoffset:16}to{stroke-dashoffset:0}}
-    @media(prefers-reduced-motion:reduce){.flow .link.on{animation:none}}
+    .flow .arrows path{animation:flow 1.2s linear infinite}
+    @keyframes flow{from{transform:translateX(0)}to{transform:translateX(24px)}}
+    @media(prefers-reduced-motion:reduce){.flow .arrows path{animation:none}}
     .soc-bar{height:14px;border-radius:7px;background:var(--border);overflow:hidden;margin:.75rem 0}
     .soc-bar div{height:100%;width:0;background:#00b894}
 
@@ -233,12 +232,11 @@
 
   <div class="card span2">
     <h2>Energy Flow Now</h2>
-    <!-- Links are drawn from the outer node to the centre; .rev = flows outwards -->
+    <!-- setFlow() draws moving arrows over the links; the boxes cover their ends -->
     <svg class="flow" viewBox="0 0 520 300" role="img" aria-label="Energy flow between solar, battery, grid and home">
-      <path class="link" id="link-pv"      d="M130 70 L260 150"/>
-      <path class="link" id="link-battery" d="M130 230 L260 150"/>
-      <path class="link" id="link-grid"    d="M390 70 L260 150"/>
-      <path class="link" id="link-home"    d="M390 230 L260 150"/>
+      <path class="link" d="M130 70 L260 150 M130 230 L260 150 M390 70 L260 150 M390 230 L260 150"/>
+      <g class="arrows" id="link-pv"></g><g class="arrows" id="link-battery"></g>
+      <g class="arrows" id="link-grid"></g><g class="arrows" id="link-home"></g>
       <circle class="node" cx="260" cy="150" r="30"/><text x="260" y="154" class="sub">Inverter</text>
       <rect class="node" x="5" y="25" width="150" height="90" rx="12"/>
       <text x="80" y="50">☀️ Solar</text><text x="80" y="76" class="val" id="flow-pv">—</text><text x="80" y="98" class="sub" id="flow-pv-sub"></text>
@@ -249,7 +247,8 @@
       <rect class="node" x="365" y="185" width="150" height="90" rx="12"/>
       <text x="440" y="210">🏠 Home</text><text x="440" y="236" class="val" id="flow-home">—</text><text x="440" y="258" class="sub" id="flow-home-sub"></text>
     </svg>
-    <div class="muted">SolaX Cloud gets new values from the inverter about every 5 minutes.</div>
+    <div class="muted"><span id="energy-data-time"></span>
+      SolaX Cloud gets new values from the inverter about every 5 minutes; this page checks every minute.</div>
   </div>
 
   <div class="card">
@@ -561,14 +560,28 @@ function fmtPower(w) {
 }
 function fmtKwh(v) { return v === null || v === undefined ? '—' : Number(v).toFixed(1) + ' kWh'; }
 
+// Outer end of each link; the other end is the inverter in the middle.
+const FLOW_CENTER = [260, 150];
+const FLOW_ENDS = {pv: [130, 70], battery: [130, 230], grid: [390, 70], home: [390, 230]};
+const ARROW_GAP = 24;   // keep equal to the @keyframes flow distance
+
+// Arrows pointing (and moving) along the direction of the energy.
+function drawArrows(node, inward) {
+  const [from, to] = inward ? [FLOW_ENDS[node], FLOW_CENTER] : [FLOW_CENTER, FLOW_ENDS[node]];
+  const dx = to[0] - from[0], dy = to[1] - from[1];
+  const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+  const arrows = [];
+  for (let x = 0; x + ARROW_GAP <= Math.hypot(dx, dy); x += ARROW_GAP)
+    arrows.push(`<path d="M${x} -8 L${x + 13} 0 L${x} 8 L${x + 4} 0 Z"/>`);
+  return `<g transform="translate(${from}) rotate(${angle})" fill="${ENERGY_COLORS[node + '_w']}">${arrows.join('')}</g>`;
+}
+
 // inwardW > 0: energy flows from the node to the inverter, < 0: to the node.
 function setFlow(node, watts, inwardW, sub) {
   document.getElementById('flow-' + node).textContent = fmtPower(watts);
   document.getElementById('flow-' + node + '-sub').textContent = sub;
   const on = watts !== null && watts !== undefined && Math.abs(watts) >= FLOW_IDLE_W;
-  const link = document.getElementById('link-' + node);
-  link.setAttribute('class', 'link' + (on ? ' on' : '') + (on && inwardW < 0 ? ' rev' : ''));
-  link.style.stroke = on ? ENERGY_COLORS[node + '_w'] : '';
+  document.getElementById('link-' + node).innerHTML = on ? drawArrows(node, inwardW > 0) : '';
 }
 function directionText(w, positive, negative) {
   if (w === null || w === undefined) return 'no data';
@@ -603,10 +616,11 @@ async function loadEnergy() {
     const f = d.flow || {};
     const msg = document.getElementById('energy-msg');
     msg.textContent = d.error ? 'SolaX Cloud is not available: ' + d.error
-      : f.grid_sign_suspicious ? 'The grid direction looks reversed (home consumption would be negative). ' +
+      : f.surplus_sign_suspicious ? 'Surplus heating reads the grid direction the other way round than SolaX. ' +
           'In Settings, toggle "This sensor shows import as positive" at the PV surplus sensor.' : '';
     msg.style.display = msg.textContent ? '' : 'none';
 
+    document.getElementById('energy-data-time').textContent = d.data_time ? `Values from ${d.data_time}.` : '';
     const batState = directionText(f.battery_w, 'charging', 'discharging');
     setFlow('pv', f.pv_w, 1, directionText(f.pv_w, 'producing', 'idle'));
     setFlow('battery', f.battery_w, -f.battery_w,

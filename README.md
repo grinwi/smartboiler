@@ -95,8 +95,9 @@ solar, battery, grid and home, the battery charge, today's yield and 24-hour cha
 - The battery is read as a separate SolaX device. If that fails, the tab shows the reason, and battery
   power is estimated from the energy balance (marked ≈).
 - The charts are kept in memory (one point every 5 minutes) and start empty after a restart.
-- If the tab warns that the grid direction is reversed, toggle *This sensor shows import as positive*
-  in Settings. Surplus heating uses the same setting, so a wrong direction affects heating too.
+- Arrows show where the energy flows. All values come from one SolaX reading, whose time is shown.
+- If the tab warns that surplus heating reads the grid the other way round, toggle *This sensor shows
+  import as positive* in Settings; otherwise the boiler could heat from the grid instead of the sun.
 
 ### How much would it save?
 

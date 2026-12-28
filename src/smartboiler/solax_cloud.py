@@ -8,9 +8,9 @@
 #        header Authorization: bearer <token>   → result[0] fields (code 10000)
 #
 # Inverter fields used: MPPTTotalInputPower (W, PV), gridPower (W, + export).
-# The battery is a separate device (deviceType=2). It often has no serial
-# number of its own and is then read by the registration number the inverter
-# reports (requestSnType=1). Its fields: batterySOC (%), chargeDischargePower
+# The battery is a separate device (deviceType=2) read by the serial number of
+# its inverter (requestSnType=1). Any other number, such as the registration
+# number, ends with "no permission". Its fields: batterySOC (%), chargeDischargePower
 # (W, + charging), batteryRemainings (kWh).
 # The inverter sends data to the cloud about every 5 minutes, and the API is
 # rate-limited, so readings are cached for CACHE_SECONDS.
@@ -32,7 +32,7 @@ CODE_TOKEN_OK = 0
 CODE_DATA_OK = 10000
 DEVICE_TYPE_INVERTER = 1
 DEVICE_TYPE_BATTERY = 2
-SN_TYPE_REGISTRATION = 1       # snList holds registration numbers
+SN_TYPE_INVERTER = 1           # snList holds the serial number of the battery's inverter
 CACHE_SECONDS = 60
 TOKEN_REFRESH_MARGIN_S = 3600   # renew the ~30-day token an hour before it expires
 
@@ -129,10 +129,7 @@ class SolaxCloud:
             return self._battery
         self._battery, self.battery_error = {}, None
         try:
-            register_no = self.realtime().get("registerNo")
-            if not register_no:
-                raise SolaxError("SolaX did not send the registration number needed to read the battery")
-            rows = self._fetch(register_no, DEVICE_TYPE_BATTERY, requestSnType=SN_TYPE_REGISTRATION)
+            rows = self._fetch(self.inverter_sn, DEVICE_TYPE_BATTERY, requestSnType=SN_TYPE_INVERTER)
             # A second pack may be listed without values: use the first one that reports.
             self._battery = next((r for r in rows if r.get("batterySOC") is not None), rows[0])
         except SolaxError as e:
