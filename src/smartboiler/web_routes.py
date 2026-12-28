@@ -201,10 +201,11 @@ def api_test_solax() -> Response:
     return jsonify({
         "ok": True,
         "values": {
-            "battery_soc": data.get("batterySOC"),
+            "battery_soc": client.battery_soc(),
             "pv_power_w": data.get("MPPTTotalInputPower"),
             "grid_power_w": data.get("gridPower"),
         },
+        "battery_error": client.battery_error,
         "fields": sorted(k for k, v in data.items() if v is not None),
     })
 

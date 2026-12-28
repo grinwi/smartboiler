@@ -34,11 +34,21 @@ def _num(value) -> Optional[float]:
         return None
 
 
-def calculate_flow(data: Dict, export_w: Optional[float]) -> Dict:
+def _inverter_ac_w(data: Dict) -> Optional[float]:
+    """Inverter output. The phases come first: some inverters (X3-Hybrid-G4)
+    report totalActivePower as 0 or null while the phases carry power."""
+    phases = [p for p in (_num(data.get(f"acPower{i}")) for i in (1, 2, 3)) if p is not None]
+    return sum(phases) if phases else _num(data.get("totalActivePower"))
+
+
+def calculate_flow(data: Dict, export_w: Optional[float], battery_data: Optional[Dict] = None) -> Dict:
     """Power flows in W from SolaX realtime fields and the current grid export."""
+    # Some models report the battery with the inverter, others as its own device.
+    bat = {**(battery_data or {}), **{
+        k: data[k] for k in ("batterySOC", "chargeDischargePower") if data.get(k) is not None}}
     pv = _num(data.get("MPPTTotalInputPower"))
-    ac = _num(data.get("totalActivePower"))
-    battery = _num(data.get("chargeDischargePower"))
+    ac = _inverter_ac_w(data)
+    battery = _num(bat.get("chargeDischargePower"))
     estimated = False
     if battery is None and pv is not None and ac is not None:
         battery = pv - ac          # what the panels give but the inverter does not output
@@ -58,7 +68,8 @@ def calculate_flow(data: Dict, export_w: Optional[float]) -> Dict:
         "pv_w": pv,
         "battery_w": battery,
         "battery_estimated": estimated,
-        "battery_soc": _num(data.get("batterySOC")),
+        "battery_soc": _num(bat.get("batterySOC")),
+        "battery_kwh": _num(bat.get("batteryRemainings")),
         "grid_w": export_w,
         "home_w": None if wrong_sign or home is None else max(0.0, home),
         "grid_sign_suspicious": wrong_sign,
@@ -77,12 +88,13 @@ class EnergyFlow:
 
     def _read(self) -> tuple:
         data = self.solax.realtime()
-        return data, calculate_flow(data, self._read_export_w())
+        battery = self.solax.battery()
+        return data, battery, calculate_flow(data, self._read_export_w(), battery)
 
     def sample(self) -> None:
         """Store one history point. A failed reading leaves a gap."""
         try:
-            _, flow = self._read()
+            _, _, flow = self._read()
         except SolaxError as e:
             logger.warning("Energy sample skipped: %s", e)
             return
@@ -105,20 +117,22 @@ class EnergyFlow:
         """Payload of /api/energy."""
         result: Dict = {"configured": True, "history": self.history()}
         try:
-            data, flow = self._read()
+            data, battery, flow = self._read()
         except SolaxError as e:
             return {**result, "error": str(e)}
         soc = flow["battery_soc"]
-        flow["battery_kwh"] = (
-            round(self.battery_capacity_kwh * soc / 100.0, 1)
-            if soc is not None and self.battery_capacity_kwh > 0 else None
-        )
+        if flow["battery_kwh"] is None and soc is not None and self.battery_capacity_kwh > 0:
+            flow["battery_kwh"] = round(self.battery_capacity_kwh * soc / 100.0, 1)
         return {
             **result,
             "flow": flow,
+            "battery_error": self.solax.battery_error if soc is None else None,
             "today": {"pv_kwh": _num(data.get("dailyYield")),
-                      "inverter_kwh": _num(data.get("dailyACOutput"))},
+                      "inverter_kwh": _num(data.get("dailyACOutput")),
+                      "import_kwh": _num(data.get("todayImportEnergy")),
+                      "export_kwh": _num(data.get("todayExportEnergy"))},
             # Every numeric value SolaX returned, so nothing is hidden from the user.
-            "details": {k: v for k, v in sorted(data.items())
+            "details": {k: v for k, v in [*sorted(data.items()),
+                                          *((f"battery: {k}", v) for k, v in sorted(battery.items()))]
                         if isinstance(v, (int, float)) and not isinstance(v, bool)},
         }

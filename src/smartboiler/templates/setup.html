@@ -1202,7 +1202,8 @@ async function testSolax() {
     const v = r.values;
     status.textContent = `Connected. Battery: ${v.battery_soc ?? '—'} % · Solar: ${v.pv_power_w ?? '—'} W · ` +
       `Grid: ${v.grid_power_w ?? '—'} W\nIf grid power is positive while you import from the grid, ` +
-      `tick "shows import as positive" at the surplus sensor.\nFields: ${r.fields.join(', ')}`;
+      `tick "shows import as positive" at the surplus sensor.` +
+      (r.battery_error ? `\nBattery not available: ${r.battery_error}` : '') + `\nFields: ${r.fields.join(', ')}`;
   } catch (e) {
     status.textContent = 'Test request failed.';
   }

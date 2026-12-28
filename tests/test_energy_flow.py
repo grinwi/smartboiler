@@ -12,9 +12,11 @@ MORNING = {"MPPTTotalInputPower": 274, "totalActivePower": 305, "batterySOC": 8,
            "dailyYield": 0.4, "dailyACOutput": 0.5, "inverterSN": "SECRET", "online": True}
 
 
-def _flow(data=MORNING, export_w=-2630.0, capacity=10.0):
+def _flow(data=MORNING, export_w=-2630.0, capacity=10.0, battery=None):
     solax = MagicMock()
     solax.realtime.return_value = data
+    solax.battery.return_value = battery or {}
+    solax.battery_error = None if battery else "no battery"
     return EnergyFlow(solax, lambda: export_w, capacity)
 
 
@@ -23,6 +25,32 @@ def test_import_with_idle_battery():
     assert f["pv_w"] == 274 and f["grid_w"] == -2630 and f["battery_soc"] == 8
     assert f["battery_w"] == 0 and f["battery_estimated"]   # 31 W is only conversion loss
     assert f["home_w"] == 2935 and not f["grid_sign_suspicious"]
+
+
+# Values an X3-Hybrid-G4 really sent: no battery fields, totalActivePower stuck at 0.
+X3_G4 = {"MPPTTotalInputPower": 164, "acPower1": 41, "acPower2": 90, "acPower3": 73,
+         "totalActivePower": 0, "gridPower": -709, "todayImportEnergy": 5.52, "todayExportEnergy": 0}
+
+
+def test_x3_hybrid_g4_uses_phase_powers():
+    f = calculate_flow(X3_G4, -709.0)
+    assert f["home_w"] == 913                             # 204 inverter + 709 grid
+    assert f["battery_w"] == 0 and f["battery_estimated"]  # 164 - 204 is within the losses
+
+
+def test_battery_read_as_its_own_device():
+    battery = {"batterySOC": 28, "chargeDischargePower": -1200, "batteryRemainings": 6.5}
+    d = _flow(X3_G4, -709.0, battery=battery).dashboard_data()
+    f = d["flow"]
+    assert (f["battery_soc"], f["battery_w"], f["battery_kwh"]) == (28, -1200, 6.5)
+    assert not f["battery_estimated"] and d["battery_error"] is None
+    assert d["details"]["battery: batterySOC"] == 28
+    assert d["today"]["import_kwh"] == 5.52 and d["today"]["export_kwh"] == 0
+
+
+def test_missing_battery_reports_reason():
+    d = _flow(X3_G4, -709.0).dashboard_data()
+    assert d["battery_error"] == "no battery" and d["flow"]["home_w"] == 913
 
 
 def test_battery_estimated_from_balance():
@@ -70,7 +98,7 @@ def test_failed_reading_keeps_history_and_reports_error():
 def test_dashboard_data():
     d = _flow().dashboard_data()
     assert d["configured"] and d["flow"]["battery_kwh"] == 0.8
-    assert d["today"] == {"pv_kwh": 0.4, "inverter_kwh": 0.5}
+    assert d["today"] == {"pv_kwh": 0.4, "inverter_kwh": 0.5, "import_kwh": None, "export_kwh": None}
     assert d["details"]["totalActivePower"] == 305
     assert "inverterSN" not in d["details"] and "online" not in d["details"]
     assert _flow(capacity=0).dashboard_data()["flow"]["battery_kwh"] is None

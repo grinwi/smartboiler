@@ -7,13 +7,17 @@
 #   GET  {base}/openapi/v2/device/realtime_data  ?snList=SN&deviceType=1&businessType=1
 #        header Authorization: bearer <token>   → result[0] fields (code 10000)
 #
-# Fields used: batterySOC (%), MPPTTotalInputPower (W, PV), gridPower (W).
+# Inverter fields used: MPPTTotalInputPower (W, PV), gridPower (W, + export).
+# The battery is a separate device (deviceType=2). It often has no serial
+# number of its own and is then read by the registration number the inverter
+# reports (requestSnType=1). Its fields: batterySOC (%), chargeDischargePower
+# (W, + charging), batteryRemainings (kWh).
 # The inverter sends data to the cloud about every 5 minutes, and the API is
 # rate-limited, so readings are cached for CACHE_SECONDS.
 
 import logging
 import time
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 import requests
 
@@ -27,6 +31,8 @@ REGIONS = {
 CODE_TOKEN_OK = 0
 CODE_DATA_OK = 10000
 DEVICE_TYPE_INVERTER = 1
+DEVICE_TYPE_BATTERY = 2
+SN_TYPE_REGISTRATION = 1       # snList holds registration numbers
 CACHE_SECONDS = 60
 TOKEN_REFRESH_MARGIN_S = 3600   # renew the ~30-day token an hour before it expires
 
@@ -52,6 +58,9 @@ class SolaxCloud:
         self._token_expires = 0.0
         self._data: Dict = {}
         self._data_time = 0.0
+        self._battery: Dict = {}
+        self._battery_time = 0.0
+        self.battery_error: Optional[str] = None
 
     # ── Auth ─────────────────────────────────────────────────────────────
 
@@ -75,30 +84,62 @@ class SolaxCloud:
 
     # ── Data ─────────────────────────────────────────────────────────────
 
-    def realtime(self, max_age_s: float = CACHE_SECONDS) -> Dict:
-        """All realtime fields of the inverter (cached). Raises SolaxError."""
-        if self._data and time.time() - self._data_time < max_age_s:
-            return self._data
+    def _fetch(self, sn: str, device_type: int, **extra) -> List[Dict]:
+        """Realtime rows of one device. Raises SolaxError."""
         try:
             resp = requests.get(
                 f"{self.base_url}/openapi/v2/device/realtime_data",
-                params={"snList": self.inverter_sn, "deviceType": DEVICE_TYPE_INVERTER,
-                        "businessType": self.business_type},
+                params={"snList": sn, "deviceType": device_type,
+                        "businessType": self.business_type, **extra},
                 headers={"Authorization": f"bearer {self._get_token()}"},
                 timeout=self.timeout,
             )
             resp.raise_for_status()
             body = resp.json()
-        except requests.RequestException as e:
+        except (requests.RequestException, ValueError) as e:
             raise SolaxError(f"SolaX request failed: {e}") from e
         if body.get("code") != CODE_DATA_OK:
-            self._token = None   # an expired or revoked token is the usual cause
             raise SolaxError(f"SolaX data error: {body.get('message', body.get('code'))}")
         rows = body.get("result") or []
         if not rows:
-            raise SolaxError(f"SolaX returned no data for inverter {self.inverter_sn}")
+            raise SolaxError("SolaX returned no data for "
+                             + ("the battery" if device_type == DEVICE_TYPE_BATTERY else f"inverter {sn}"))
+        return rows
+
+    def realtime(self, max_age_s: float = CACHE_SECONDS) -> Dict:
+        """All realtime fields of the inverter (cached). Raises SolaxError."""
+        if self._data and time.time() - self._data_time < max_age_s:
+            return self._data
+        try:
+            rows = self._fetch(self.inverter_sn, DEVICE_TYPE_INVERTER)
+        except SolaxError:
+            self._token = None   # an expired or revoked token is the usual cause
+            raise
         self._data, self._data_time = rows[0], time.time()
         return self._data
+
+    def battery(self) -> Dict:
+        """Realtime fields of the battery (cached), {} when not available.
+
+        Never raises: the inverter values are useful without the battery. The
+        reason is kept in battery_error, and failures are cached too so that a
+        house without a battery does not cause extra requests.
+        """
+        if time.time() - self._battery_time < CACHE_SECONDS:
+            return self._battery
+        self._battery, self.battery_error = {}, None
+        try:
+            register_no = self.realtime().get("registerNo")
+            if not register_no:
+                raise SolaxError("SolaX did not send the registration number needed to read the battery")
+            rows = self._fetch(register_no, DEVICE_TYPE_BATTERY, requestSnType=SN_TYPE_REGISTRATION)
+            # A second pack may be listed without values: use the first one that reports.
+            self._battery = next((r for r in rows if r.get("batterySOC") is not None), rows[0])
+        except SolaxError as e:
+            self.battery_error = str(e)
+            logger.warning("SolaX battery unavailable: %s", e)
+        self._battery_time = time.time()
+        return self._battery
 
     def _number(self, field: str) -> Optional[float]:
         try:
@@ -109,16 +150,22 @@ class SolaxCloud:
             return None
 
     def battery_soc(self) -> Optional[float]:
-        """Battery state of charge in %."""
-        return self._number("batterySOC")
+        """Battery state of charge in % (from the inverter, else the battery)."""
+        soc = self._number("batterySOC")
+        if soc is None and self._data:
+            try:
+                soc = float(self.battery().get("batterySOC"))
+            except (TypeError, ValueError):
+                return None
+        return soc
 
     def pv_power_w(self) -> Optional[float]:
         """Total PV (MPPT input) power in W."""
         return self._number("MPPTTotalInputPower")
 
     def grid_power_w(self) -> Optional[float]:
-        """Grid power in W as reported by SolaX (sign depends on the model;
-        check it with the wizard's Test button and use pv_surplus_inverted)."""
+        """Grid power in W, positive = export. If a model reports it the other
+        way round (see the wizard's Test button), use pv_surplus_inverted."""
         return self._number("gridPower")
 
 
